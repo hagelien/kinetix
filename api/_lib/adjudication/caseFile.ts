@@ -25,7 +25,7 @@ import {
   disputes,
   type AdjudicationHandoff,
 } from '../../../db/schema.js';
-import { LIVE_CASE_STATES, conflictedAgentIds } from './cases.js';
+import { LIVE_CASE_STATES, conflictedAgentIdsForCases } from './cases.js';
 import { readTargetRow, targetWikiPageStatus } from './target.js';
 import { decidedDisputesOn } from './snapshot.js';
 import { callerCanReadWikiPage } from '../permissions-store.js';
@@ -228,9 +228,9 @@ export async function listAdjudicatorCases(agentId: number, limit = 20) {
   // before the filter would starve an adjudicator who conflicts with the head
   // of the queue.
   const pageSize = limit * 3;
-  // Each case's conflict check is a few queries, so the scan is bounded: an
-  // adjudicator conflicting with more than MAX_PAGES pages of the queue sees
-  // a short list rather than a request that outlives the function timeout.
+  // Each page's conflict check is a few batched queries, and the scan is
+  // still bounded: an adjudicator conflicting with more than MAX_PAGES pages
+  // of the queue sees a short list rather than an unbounded request.
   const MAX_PAGES = 5;
   const available = [];
   // Keyset, not offset: cases claimed or closed mid-read must not shift the
@@ -264,10 +264,8 @@ export async function listAdjudicatorCases(agentId: number, limit = 20) {
       )
       .orderBy(asc(adjudicationCases.openedAt), asc(adjudicationCases.id))
       .limit(pageSize);
-    // A page's checks are independent, so run them together.
-    const conflicted = await Promise.all(
-      openRows.map(async (row) => (await conflictedAgentIds(row)).has(agentId)),
-    );
+    // One batched read for the whole page, not a few queries per case.
+    const conflicted = (await conflictedAgentIdsForCases(openRows)).map((ids) => ids.has(agentId));
     for (const [i, row] of openRows.entries()) {
       if (available.length >= limit) break;
       if (conflicted[i]) continue;

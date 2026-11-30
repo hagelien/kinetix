@@ -11,6 +11,7 @@
  */
 
 import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { getDb, inTransaction } from './db.js';
 import { frozenLiveVerdictId } from './verdict-reconsideration.js';
 import {
@@ -473,6 +474,56 @@ export async function targetAuthorUserId(args: {
       return row?.submittedBy ?? null;
     }
   }
+}
+
+/**
+ * The column {@link targetAuthorUserId} reads as each target type's author,
+ * on that type's {@link VERIFICATION_SOURCE_TABLES} row. Keep the two in step:
+ * {@link targetAuthorUserIds} answers the same question for many targets.
+ */
+const TARGET_AUTHOR_COLUMNS: Readonly<Record<AgentVerificationTargetType, PgColumn>> = {
+  wiki_revision: wikiRevisions.createdBy,
+  drug_parameter_revision: drugParameterRevisions.createdBy,
+  drug_discussion: drugParameterDiscussions.createdBy,
+  paper_review: paperReviews.createdBy,
+  learning_unit_revision: learningUnitRevisions.createdBy,
+  pending_edit: pendingEdits.submittedBy,
+};
+
+/** The `Map` key {@link targetAuthorUserIds} files a target under. */
+export const targetKey = (t: { targetType: string; targetId: number }) =>
+  `${t.targetType}:${t.targetId}`;
+
+/**
+ * {@link targetAuthorUserId} for many targets at once: one query per target
+ * type present, run together, instead of one per target. Keyed by
+ * {@link targetKey}; a target whose row does not exist, or whose type is not a
+ * verification target, is absent from the map.
+ */
+export async function targetAuthorUserIds(
+  targets: readonly { targetType: string; targetId: number }[],
+): Promise<Map<string, number | null>> {
+  const idsByType = new Map<AgentVerificationTargetType, Set<number>>();
+  for (const t of targets) {
+    if (!Object.prototype.hasOwnProperty.call(TARGET_AUTHOR_COLUMNS, t.targetType)) continue;
+    const type = t.targetType as AgentVerificationTargetType;
+    let ids = idsByType.get(type);
+    if (!ids) idsByType.set(type, (ids = new Set()));
+    ids.add(t.targetId);
+  }
+  const db = getDb();
+  const authors = new Map<string, number | null>();
+  await Promise.all(
+    [...idsByType].map(async ([targetType, ids]) => {
+      const table = VERIFICATION_SOURCE_TABLES[targetType];
+      const rows = (await db
+        .select({ id: table.id, authorUserId: TARGET_AUTHOR_COLUMNS[targetType] })
+        .from(table)
+        .where(inArray(table.id, [...ids]))) as { id: number; authorUserId: number | null }[];
+      for (const r of rows) authors.set(targetKey({ targetType, targetId: r.id }), r.authorUserId);
+    }),
+  );
+  return authors;
 }
 
 /**

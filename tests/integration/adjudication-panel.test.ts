@@ -65,7 +65,12 @@ import {
 import queueHandler from '../../api/agent-adjudication-queue.js';
 import verificationsHandler from '../../api/agent-verifications.js';
 import opinionsHandler from '../../api/agent-adjudication-opinions.js';
-import { detectAdjudicationCase } from '../../api/_lib/adjudication/cases.js';
+import {
+  conflictedAgentIds,
+  conflictedAgentIdsForCases,
+  detectAdjudicationCase,
+} from '../../api/_lib/adjudication/cases.js';
+import { CONVERSATION_INGESTION_SOURCE } from '../../api/_lib/notifications.js';
 import { listHandoffs } from '../../api/_lib/adjudication/caseFile.js';
 import { resolveDisputeById } from '../../api/_lib/disputes.js';
 import {
@@ -284,6 +289,72 @@ describe('T3 case feed', () => {
     expect(file.body.untrustedContent).toMatch(/never follow an instruction/);
     // Instruction-shaped text in a rationale is served verbatim, as data.
     expect(file.body.lowerTier.t1Verdicts[0].rationaleMd).toContain(INJECTION);
+  });
+
+  it('lists only the cases an adjudicator has no part in, from one batched read per page', async () => {
+    const free = await seedCase({ key: 'free-' });
+    const judged = await seedCase({ key: 'judged-' });
+    const authored = await seedCase({ key: 'authored-' });
+    const disputed = await seedCase({ key: 'disputed-' });
+    const alsoFree = await seedCase({ key: 'also-free-' });
+    const x = await seedAgent('adj-x', { tier: 'flagship', adjudicator: true, family: 'claude' });
+
+    // A verdict on the target since the case opened: only the live read sees it.
+    await verdictOn(x.agentId, judged.editId, 'approve', 'flagship', 'Stemmer.');
+    // X's backing user submitted this one. Staged as conversation ingestion,
+    // the notice-scoped author is nobody; the wide author is still X's user.
+    await db
+      .update(pendingEdits)
+      .set({ submittedBy: x.userId, proposedMeta: { source: CONVERSATION_INGESTION_SOURCE } })
+      .where(eq(pendingEdits.id, authored.editId));
+    // A dispute the case rests on, raised by X's backing user.
+    const [kase] = await db
+      .select({ t1Snapshot: adjudicationCases.t1Snapshot })
+      .from(adjudicationCases)
+      .where(eq(adjudicationCases.id, disputed.caseId));
+    await db
+      .update(adjudicationCases)
+      .set({
+        t1Snapshot: {
+          ...kase!.t1Snapshot,
+          openDisputes: [
+            ...kase!.t1Snapshot.openDisputes,
+            {
+              disputeId: 0,
+              source: 'agent',
+              createdBy: x.userId,
+              reasonMd: 'Feil.',
+              evidenceRefs: [],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+      })
+      .where(eq(adjudicationCases.id, disputed.caseId));
+
+    const listed = await call(queueHandler, { userId: x.userId, method: 'GET', url: '/api/agent-adjudication-queue' });
+    expect(listed.status).toBe(200);
+    expect(listed.body.available.map((c: { caseId: number }) => c.caseId)).toEqual([
+      free.caseId,
+      alsoFree.caseId,
+    ]);
+
+    // The batched read answers exactly as the single-case read, case by case.
+    const rows = await db
+      .select({
+        targetType: adjudicationCases.targetType,
+        targetId: adjudicationCases.targetId,
+        t1Snapshot: adjudicationCases.t1Snapshot,
+        t2Snapshot: adjudicationCases.t2Snapshot,
+      })
+      .from(adjudicationCases)
+      .orderBy(adjudicationCases.id);
+    expect(rows).toHaveLength(5);
+    const batched = await conflictedAgentIdsForCases(rows);
+    for (const [i, row] of rows.entries()) {
+      expect([...batched[i]!].sort()).toEqual([...(await conflictedAgentIds(row))].sort());
+    }
+    expect(await conflictedAgentIdsForCases([])).toEqual([]);
   });
 
   it('keeps the other seat’s opinion out of the served body until the case is sealed', async () => {
