@@ -37,7 +37,12 @@ import {
   lockVerificationSourceRow,
   verificationTargetVersion,
 } from '../verification-targets.js';
-import { ACTIVE_AGENT_ROLES, targetAuthorUserId } from '../agent-verifications.js';
+import {
+  ACTIVE_AGENT_ROLES,
+  targetAuthorUserId,
+  targetAuthorUserIds,
+  targetKey,
+} from '../agent-verifications.js';
 import { FLAGSHIP_TIER } from '../../../src/lib/modelTiers.js';
 import { classifyAdjudicationCase, disputeOriginOf } from './detector.js';
 import { bindPanelTarget, canonicalJson, liveHydratedTarget } from './snapshot.js';
@@ -828,18 +833,39 @@ export type ClaimSeatResult =
         | 'panel_full';
     };
 
-/**
- * Agents who cannot sit on this case's panel: everyone whose verdict it rests
- * on, every agent identity behind a dispute it rests on (a dispute can be
- * opened without a verdict), and the agent that authored the target — the
- * panel reviews their work, so it cannot include them.
- */
-export async function conflictedAgentIds(kase: {
+/** What the conflict rule reads off a case. */
+type ConflictCase = {
   targetType: string;
   targetId: number;
   t1Snapshot: { verdicts: { agentId: number }[]; openDisputes: { createdBy: number }[] };
   t2Snapshot: { agentId: number }[];
-}): Promise<Set<number>> {
+};
+
+/**
+ * The users whose agents conflict with a case: every identity behind a dispute
+ * it rests on, and the target's author.
+ *
+ * The author is the wide one (`targetAuthorUserId`), not the notice-scoped
+ * `contributionAuthorUserId`, which drops an edit whose client-writable
+ * `proposed_meta.source` claims conversation ingestion: the author's agent
+ * must never sit on its appeal.
+ */
+function conflictUserIds(kase: ConflictCase, authorUserId: number | null): Set<number> {
+  const userIds = new Set<number>(kase.t1Snapshot.openDisputes.map((d) => d.createdBy));
+  if (authorUserId !== null) userIds.add(authorUserId);
+  return userIds;
+}
+
+/**
+ * The conflict rule itself, over what was read for one case: everyone whose
+ * verdict the case copied, every agent with a verdict on the target now, and
+ * the agents of the users from {@link conflictUserIds}. Shared by the
+ * single-case and batched reads so the two cannot drift.
+ */
+function conflictedAgentIdsOf(
+  kase: ConflictCase,
+  read: { liveVerdictAgentIds: Iterable<number>; conflictUserAgentIds: Iterable<number> },
+): Set<number> {
   const conflicted = new Set<number>([
     ...kase.t2Snapshot.map((v) => v.agentId),
     ...kase.t1Snapshot.verdicts.map((v) => v.agentId),
@@ -847,6 +873,18 @@ export async function conflictedAgentIds(kase: {
   // Every agent with a verdict on the target now, not only those the case
   // copied: the snapshots stay frozen while the disagreement holds, so an
   // agent that judged the target since would otherwise sit on its appeal.
+  for (const id of read.liveVerdictAgentIds) conflicted.add(id);
+  for (const id of read.conflictUserAgentIds) conflicted.add(id);
+  return conflicted;
+}
+
+/**
+ * Agents who cannot sit on this case's panel: everyone whose verdict it rests
+ * on, every agent identity behind a dispute it rests on (a dispute can be
+ * opened without a verdict), and the agent that authored the target — the
+ * panel reviews their work, so it cannot include them.
+ */
+export async function conflictedAgentIds(kase: ConflictCase): Promise<Set<number>> {
   const live = await getDb()
     .select({ agentId: agentVerifications.agentId })
     .from(agentVerifications)
@@ -856,24 +894,95 @@ export async function conflictedAgentIds(kase: {
         eq(agentVerifications.targetId, kase.targetId),
       ),
     );
-  for (const v of live) conflicted.add(v.agentId);
-  const userIds = new Set<number>(kase.t1Snapshot.openDisputes.map((d) => d.createdBy));
-  // The wide author, not the notice-scoped `contributionAuthorUserId`, which
-  // drops an edit whose client-writable `proposed_meta.source` claims
-  // conversation ingestion: the author's agent must never sit on its appeal.
   const author = await targetAuthorUserId({
     targetType: kase.targetType as AgentVerificationTargetType,
     targetId: kase.targetId,
   });
-  if (author !== null) userIds.add(author);
-  if (userIds.size > 0) {
-    const rows = await getDb()
-      .select({ id: agents.id })
-      .from(agents)
-      .where(inArray(agents.userId, [...userIds]));
-    for (const r of rows) conflicted.add(r.id);
+  const userIds = conflictUserIds(kase, author);
+  const rows =
+    userIds.size > 0
+      ? await getDb()
+          .select({ id: agents.id })
+          .from(agents)
+          .where(inArray(agents.userId, [...userIds]))
+      : [];
+  return conflictedAgentIdsOf(kase, {
+    liveVerdictAgentIds: live.map((v) => v.agentId),
+    conflictUserAgentIds: rows.map((r) => r.id),
+  });
+}
+
+/**
+ * {@link conflictedAgentIds} for many cases, in the same order: three rounds
+ * of reads for the whole list instead of three queries per case. The live
+ * verdicts on every target in one query (`agent_verifs_target_idx`), the
+ * targets' authors in one query per target type, read alongside it, and then
+ * the agents of every conflicting user in one query.
+ *
+ * Not for a seat claim, an opinion or a seal: those read the conflicts under
+ * the source-row lock, one case at a time (`liveConflictedAgentIds`). This is
+ * for listing, where a stale answer is caught by the claim's own re-check.
+ */
+export async function conflictedAgentIdsForCases(
+  kases: readonly ConflictCase[],
+): Promise<Set<number>[]> {
+  if (kases.length === 0) return [];
+  const idsByType = new Map<string, Set<number>>();
+  for (const k of kases) {
+    let ids = idsByType.get(k.targetType);
+    if (!ids) idsByType.set(k.targetType, (ids = new Set()));
+    ids.add(k.targetId);
   }
-  return conflicted;
+  const db = getDb();
+  const [live, authors] = await Promise.all([
+    db
+      .select({
+        targetType: agentVerifications.targetType,
+        targetId: agentVerifications.targetId,
+        agentId: agentVerifications.agentId,
+      })
+      .from(agentVerifications)
+      .where(
+        or(
+          ...[...idsByType].map(([targetType, ids]) =>
+            and(
+              eq(agentVerifications.targetType, targetType),
+              inArray(agentVerifications.targetId, [...ids]),
+            ),
+          ),
+        ),
+      ),
+    targetAuthorUserIds(kases),
+  ]);
+  const liveByTarget = new Map<string, number[]>();
+  for (const v of live) {
+    const key = targetKey(v);
+    const ids = liveByTarget.get(key);
+    if (ids) ids.push(v.agentId);
+    else liveByTarget.set(key, [v.agentId]);
+  }
+
+  const userIdsByCase = kases.map((k) => conflictUserIds(k, authors.get(targetKey(k)) ?? null));
+  const allUserIds = new Set(userIdsByCase.flatMap((ids) => [...ids]));
+  const agentIdsByUser = new Map<number, number[]>();
+  if (allUserIds.size > 0) {
+    const rows = await db
+      .select({ id: agents.id, userId: agents.userId })
+      .from(agents)
+      .where(inArray(agents.userId, [...allUserIds]));
+    for (const r of rows) {
+      const ids = agentIdsByUser.get(r.userId);
+      if (ids) ids.push(r.id);
+      else agentIdsByUser.set(r.userId, [r.id]);
+    }
+  }
+
+  return kases.map((k, i) =>
+    conflictedAgentIdsOf(k, {
+      liveVerdictAgentIds: liveByTarget.get(targetKey(k)) ?? [],
+      conflictUserAgentIds: [...userIdsByCase[i]!].flatMap((u) => agentIdsByUser.get(u) ?? []),
+    }),
+  );
 }
 
 /**
