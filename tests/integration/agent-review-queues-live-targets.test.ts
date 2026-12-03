@@ -18,8 +18,11 @@ vi.mock('../../api/_lib/auth.js', () => ({
 
 import {
   agents,
+  citationPdfs,
+  citations,
   disputes,
   drugParameterRevisions,
+  pdfRequests,
   pendingEdits,
   wikiPages,
   wikiRevisions,
@@ -248,5 +251,138 @@ describe('agent escalation queue — live targets only', () => {
     const ids = targetIds(body, 'drug_parameter_revision');
     expect(ids).toContain(liveId);
     expect(ids).not.toContain(replacedId);
+  });
+});
+
+describe('review queues — targets whose every cited paper is awaited', () => {
+  async function seedCitations(authorId: number) {
+    const [awaited, alsoAwaited, open] = await db
+      .insert(citations)
+      .values([
+        { type: 'pmid', identifier: '501' },
+        { type: 'pmid', identifier: '502' },
+        { type: 'pmid', identifier: '503' },
+      ])
+      .returning({ id: citations.id });
+    await db.insert(pdfRequests).values([
+      { citationId: awaited!.id, status: 'open', requestedBy: authorId },
+      { citationId: alsoAwaited!.id, status: 'open', requestedBy: authorId },
+    ]);
+    return { awaitedId: awaited!.id, alsoAwaitedId: alsoAwaited!.id, openId: open!.id };
+  }
+
+  async function seedRevision(authorId: number, parameter: string, referenceIds: number[]) {
+    const drugId = await seedDrug(db, { slug: `awaited-${parameter}` });
+    const [rev] = await db
+      .insert(drugParameterRevisions)
+      .values({
+        drugId,
+        parameter,
+        newValue: { median: 1 },
+        referenceIds,
+        createdBy: authorId,
+        createdAt: hoursAgo(2),
+      })
+      .returning({ id: drugParameterRevisions.id });
+    return rev!.id;
+  }
+
+  it('holds back a revision until one of its papers is stored', async () => {
+    const { authorId, verifierUserId } = await seedPeople();
+    const c = await seedCitations(authorId);
+    const allAwaited = await seedRevision(authorId, 'clearance', [c.awaitedId, c.alsoAwaitedId]);
+    const oneReadable = await seedRevision(authorId, 'halfLife', [c.awaitedId, c.openId]);
+    const uncited = await seedRevision(authorId, 'proteinBinding', []);
+
+    const url = '/api/agent-verifications-queue?targetType=drug_parameter_revision';
+    let ids = targetIds((await call(queueHandler, verifierUserId, url)).body, 'drug_parameter_revision');
+    expect(ids).not.toContain(allAwaited);
+    expect(ids).toContain(oneReadable);
+    expect(ids).toContain(uncited);
+
+    // A lookup by id still serves it.
+    const { body } = await call(
+      queueHandler,
+      verifierUserId,
+      `/api/agent-verifications-queue?targetType=drug_parameter_revision&targetId=${allAwaited}`,
+    );
+    expect(targetIds(body, 'drug_parameter_revision')).toEqual([allAwaited]);
+
+    await db.insert(citationPdfs).values({
+      citationId: c.alsoAwaitedId,
+      blobPathname: `citations/${c.alsoAwaitedId}.pdf`,
+      blobUrl: `https://blob.example/${c.alsoAwaitedId}.pdf`,
+      sizeBytes: 1024,
+      sha256: 'b'.repeat(64),
+      contentType: 'application/pdf',
+      source: 'upload',
+      uploadedBy: authorId,
+    });
+    ids = targetIds((await call(queueHandler, verifierUserId, url)).body, 'drug_parameter_revision');
+    expect(ids).toContain(allAwaited);
+  });
+
+  it('reads the legacy singular reference id of a pending edit', async () => {
+    const { authorId, verifierUserId } = await seedPeople();
+    const c = await seedCitations(authorId);
+    const drugId = await seedDrug(db, { slug: 'awaited-pending' });
+    const [legacy, current] = await db
+      .insert(pendingEdits)
+      .values([
+        {
+          editType: 'parameter',
+          targetId: drugId,
+          parameter: 'clearance',
+          proposedValue: { median: 1 },
+          referenceId: c.awaitedId,
+          referenceIds: [],
+          submittedBy: authorId,
+          status: 'pending',
+          submittedAt: hoursAgo(2),
+        },
+        {
+          editType: 'parameter',
+          targetId: drugId,
+          parameter: 'halfLife',
+          proposedValue: { median: 1 },
+          referenceIds: [c.openId],
+          submittedBy: authorId,
+          status: 'pending',
+          submittedAt: hoursAgo(2),
+        },
+      ])
+      .returning({ id: pendingEdits.id });
+
+    const ids = targetIds(
+      (await call(queueHandler, verifierUserId, '/api/agent-verifications-queue?targetType=pending_edit')).body,
+      'pending_edit',
+    );
+    expect(ids).not.toContain(legacy!.id);
+    expect(ids).toContain(current!.id);
+  });
+
+  it('keeps an awaited revision out of the escalation feed', async () => {
+    const { authorId, verifierUserId } = await seedPeople();
+    const disputerId = await seedUser(db, { email: 'disputer2@example.com', username: 'disputer2' });
+    const c = await seedCitations(authorId);
+    const awaited = await seedRevision(authorId, 'clearance', [c.awaitedId]);
+    const readable = await seedRevision(authorId, 'halfLife', [c.openId]);
+    await db.insert(disputes).values(
+      [awaited, readable].map((targetId) => ({
+        targetType: 'drug_parameter_revision',
+        targetId,
+        createdBy: disputerId,
+        source: 'human',
+        reasonMd: 'This value does not match the cited population.',
+        status: 'open',
+      })),
+    );
+
+    const ids = targetIds(
+      (await call(escalationHandler, verifierUserId, '/api/agent-escalation-queue')).body,
+      'drug_parameter_revision',
+    );
+    expect(ids).toContain(readable);
+    expect(ids).not.toContain(awaited);
   });
 });

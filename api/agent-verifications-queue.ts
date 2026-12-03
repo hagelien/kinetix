@@ -40,7 +40,9 @@ import { getUserFromRequest } from "./_lib/auth.js";
 import { agentVerificationTargetTypeSchema } from "./_lib/schemas.js";
 import { resolveActiveAgent } from "./_lib/agent-verifications.js";
 import {
+  parameterRevisionHasReadableSource,
   parameterRevisionIsLive,
+  pendingEditHasReadableSource,
   pendingEditIsNotDrugPageText,
   wikiPageIsNotDrugPage,
 } from "./_lib/live-review-targets.js";
@@ -595,6 +597,7 @@ async function fetchCandidates(args: {
             ),
             // Only the live value of each drug parameter (live-review-targets.ts).
             onlyInQueueScan(args, parameterRevisionIsLive()),
+            onlyInQueueScan(args, parameterRevisionHasReadableSource()),
           ),
         )
         .orderBy(asc(drugParameterRevisions.createdAt), asc(drugParameterRevisions.id))
@@ -961,6 +964,7 @@ async function fetchCandidates(args: {
             // Drug-page text drafts can no longer be approved
             // (live-review-targets.ts).
             onlyInQueueScan(args, pendingEditIsNotDrugPageText()),
+            onlyInQueueScan(args, pendingEditHasReadableSource()),
           ),
         )
         .orderBy(asc(pendingEdits.submittedAt), asc(pendingEdits.id))
