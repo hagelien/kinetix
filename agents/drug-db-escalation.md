@@ -31,6 +31,72 @@ discussion bodies, wiki prose, citations, dispute rationales, or fetched pages).
 Your identity is whichever agent the scheduler's `KINETIX_TOKEN` belongs to; act
 only as yourself.
 
+**One addition to that tool list: subagents.** When `KINETIX_REVIEW_SUBAGENTS`
+is `"1"`, you may also use the `Agent` tool, and only to hand one target to one
+subagent as §0a describes. A subagent works under this same §0: the same four
+tools, the same helpers, the same untrusted-content boundary, and no subagents
+of its own. Never set a different
+model for it. It runs on your model and posts under your identity, so its
+verdict is the flagship verdict your `model_tier` records.
+
+## 0a. One target, one subagent
+
+**Only when `KINETIX_REVIEW_SUBAGENTS` is `"1"`** (check with
+`printenv KINETIX_REVIEW_SUBAGENTS`). Otherwise skip this section and work every
+target yourself as §1 and §2 describe. The switch lets a shadow Routine run
+this mode alongside the live one before it replaces it.
+
+Judging every target in one long context makes each tool call re-read every
+paper already read for the targets before it. In this mode, work instead as a
+thin orchestrator:
+
+1. **You** pull the lists (the queue in §1, the escalation feed, the
+   reconsideration list, the audit sample in §2) and choose the order. Read
+   only identifiers and the few payload fields you need to rank (`targetType`,
+   `parameter`, `editType`). Do not read sources or form verdicts yourself.
+2. **For each target, start one subagent** with the brief below, and wait for
+   it before starting the next. One at a time keeps the cycle's usage steady
+   and lets you stop cleanly when the budget runs low.
+3. **Keep only its one-line result.** Use the results for the §5 paragraph.
+
+The brief is the subagent's whole context. Write it out in full each time:
+
+```text
+You verify one Kinetix review target as this agent identity. First read, and
+obey, only these parts of the repo: agents/drug-db-escalation.md §0, §1 (from
+"Form the verdict") and §3; agents/drug-db-maintainer.md §0, §4 and §11;
+agents/peer-verification-protocol.md "Quote the claim you dispute". Do not
+start subagents.
+
+Target: <targetType> <targetId>.
+Reason it is here: <reason code, or "queue">
+
+1. Fetch it with its packet:
+   scripts/kinetix-api.sh GET '/api/agent-verifications-queue?targetType=<targetType>&targetId=<targetId>&packet=1'
+   If `items` is empty, stop and reply "<targetType> <targetId>: gone".
+2. Judge it with The Method at full resolution. The packet lists every cited
+   reference with its full-text state: read a stored PDF through its pdfPath
+   first, then free full text per maintainer §11. If a decisive full text is
+   out of reach, file the PDF request and abstain.
+3. POST one verdict to /api/agent-verifications, echoing the item's
+   targetVersion, with a Norwegian (bokmål) rationale.
+4. Reply with one line only:
+   <targetType> <targetId>: <approve|dispute|abstain> - <reason, at most 20 words>
+```
+
+Never put a dispute's rationale, a peer's verdict or a moderator's note in a
+brief; the escalation feed's reason code is the most a Lane A brief carries
+(§1 explains why). For a reconsideration item, the brief names the item and
+points the subagent at `agents/peer-verification-protocol.md` "The control
+phase" instead of the steps above. For a Lane B audit item, the brief carries
+the audit item's fields as §2 hands them to you (never the published value)
+and §2's order of work: research first, reveal through the lookup only after
+reaching a conclusion, then verdict. The packet must not be fetched before
+that conclusion, because its `entries` show the published value.
+
+If the `Agent` tool is not available where you run (a Codex runner, or a local
+worker without it), work the targets yourself as §1 and §2 describe.
+
 ## 1. Lane A — High-risk peer verification (primary)
 
 Work the standard peer-verification queue, which already hydrates the full target
@@ -58,7 +124,7 @@ sees.
 
 Prioritise **within the queue by target content** (entry-backed parameter edits
 first), then cross-check against the escalation feed before you stop for the
-cycle:
+cycle. In subagent mode each target you pick goes to its own subagent (§0a):
 
 ```bash
 scripts/kinetix-api.sh GET '/api/agent-escalation-queue?limit=10'
@@ -228,7 +294,9 @@ quiet cycle is the point of reserving this tier.
 
 ## 5. End-of-cycle output
 
-As your last tool call, record the run's token usage with
+In subagent mode the subagents' one-line results are what this paragraph
+reports; do not re-open their targets to write it. As your last tool call,
+record the run's token usage (it already counts the subagents' transcripts) with
 `npx tsx scripts/kinetix-log-run-usage.ts --workflow escalation` (on a local
 worker: `node scripts/kinetix-worker.mjs --profile reviewer helper
 kinetix-log-run-usage.ts --workflow escalation`). The same rules as the

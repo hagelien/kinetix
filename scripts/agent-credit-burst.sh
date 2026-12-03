@@ -9,21 +9,23 @@ set -uo pipefail
 
 case "$ROLE" in
   producer)
-    export KINETIX_TOKEN="$TOKEN_PRODUCER"; model="$PRODUCER_MODEL"; effort=high
+    export KINETIX_TOKEN="$TOKEN_PRODUCER"; model="$PRODUCER_MODEL"; effort=high; tools="Bash Read WebSearch WebFetch"
     prompt='Read agents/drug-db-maintainer.md end-to-end, then run exactly one cycle and emit its end-of-cycle paragraph (§9). Output only that paragraph.' ;;
   reviewer)
-    export KINETIX_TOKEN="$TOKEN_REVIEWER"; model="$REVIEWER_MODEL"; effort=high
+    export KINETIX_TOKEN="$TOKEN_REVIEWER"; model="$REVIEWER_MODEL"; effort=high; tools="Bash Read WebSearch WebFetch Agent"
     prompt='Read agents/drug-db-escalation.md end-to-end, then run exactly one cycle and emit its end-of-cycle paragraph (§5). Output only that paragraph.' ;;
   adjudicator-a)
-    export KINETIX_TOKEN="$TOKEN_ADJ_A"; model="$ADJ_A_MODEL"; effort=xhigh
+    export KINETIX_TOKEN="$TOKEN_ADJ_A"; model="$ADJ_A_MODEL"; effort=xhigh; tools="Bash Read WebSearch WebFetch Agent"
     prompt='Read agents/drug-db-adjudication.md end-to-end, then run exactly one cycle as it specifies. Emit a one-paragraph summary of what you did as your final message, nothing more.' ;;
   adjudicator-b)
-    export KINETIX_TOKEN="$TOKEN_ADJ_B"; model="$ADJ_B_MODEL"; effort=xhigh
+    export KINETIX_TOKEN="$TOKEN_ADJ_B"; model="$ADJ_B_MODEL"; effort=xhigh; tools="Bash Read WebSearch WebFetch Agent"
     prompt='Read agents/drug-db-adjudication.md end-to-end, then run exactly one cycle as it specifies. Emit a one-paragraph summary of what you did as your final message, nothing more.' ;;
   *)
     echo "::error::Unknown ROLE '$ROLE'." >&2; exit 1 ;;
 esac
 unset TOKEN_PRODUCER TOKEN_REVIEWER TOKEN_ADJ_A TOKEN_ADJ_B
+# The T2 and T3 prompts hand one target to one subagent (Agent tool,
+# agents/drug-db-escalation.md §0a); the producer does not use subagents.
 
 # Claude Code scrubs subprocess env by default under GitHub Actions. That strips
 # every *TOKEN* variable from Bash, including KINETIX_TOKEN, which the helpers
@@ -68,7 +70,7 @@ while :; do
   out=$(timeout 75m claude -p "$prompt" \
     --model "$model" --effort "$effort" \
     --permission-mode dontAsk \
-    --allowedTools Bash Read WebSearch WebFetch \
+    --allowedTools $tools \
     --disallowedTools Edit Write NotebookEdit \
     --max-budget-usd "$cap" \
     --output-format json 2>"$errlog")
