@@ -66,7 +66,6 @@ import {
   type IngestionApplyResult,
 } from '../../../api/_lib/conversationIngestionStore.js';
 import { resolveCitation } from '../../../api/_lib/citation-store.js';
-import { ensureDrugMonograph } from '../../../api/_lib/monograph-helpers.js';
 import { liveClaimCitationId } from '../../../api/_lib/paper-extraction-store.js';
 import { recordPaperReview } from '../../../api/_lib/paper-review-store.js';
 import { lockDrugForEntryApplicability } from '../../../api/_lib/parameterApplicabilityStore.js';
@@ -79,6 +78,7 @@ import {
   paperReviews,
   parameterEntries,
   users,
+  wikiPages,
 } from '../../../db/schema.js';
 import {
   LOCK_TIMEOUT_MS,
@@ -115,7 +115,8 @@ function sqlState(reason: unknown): string | undefined {
 }
 
 /**
- * One fact on the drug's monograph, citing one paper. The source names the
+ * One fact on a standalone page about the drug, citing one paper (drug pages
+ * carry no text). The drug matters through the paper's entry on it, not the page. The source names the
  * winner's PMID; the ID converter says its DOI is the held duplicate's, so the
  * resolution folds that duplicate into the winner.
  */
@@ -147,8 +148,8 @@ function ingestionBundle() {
       {
         type: 'wiki_fact',
         target: {
-          pageType: 'monograph',
-          drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+          pageType: 'topic',
+          pageSlug: 'morfin-i-obduksjonsmateriale',
           sectionId: 'forensic',
         },
         operation: 'add',
@@ -170,7 +171,7 @@ describe.skipIf(!hasRealPostgres)(
     let db: RealPostgresDb;
     let adminId: number;
     let agentId: number;
-    /** The monograph drug; the winner's entry is on it, so the re-score recomputes it. */
+    /** The drug the winner's entry is on, so the re-score recomputes it. */
     let drugId: number;
     /** The surviving citation — the source's own PMID. */
     let winner: number;
@@ -245,11 +246,24 @@ describe.skipIf(!hasRealPostgres)(
         })
         .returning({ id: drugs.id });
       drugId = drug!.id;
-      await ensureDrugMonograph(
-        getDb() as never,
-        { id: drugId, names: { nb: 'Morfin', en: 'Morphine' } },
-        adminId,
-      );
+      await db.insert(wikiPages).values({
+        slug: 'morfin-i-obduksjonsmateriale',
+        title: 'Morfin i obduksjonsmateriale',
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'heading',
+              attrs: { level: 2, sectionId: 'forensic' },
+              content: [{ type: 'text', text: 'Rettsmedisin' }],
+            },
+          ],
+        },
+        pageType: 'topic',
+        status: 'published',
+        createdBy: adminId,
+        updatedBy: adminId,
+      });
 
       const [w] = await db
         .insert(citations)

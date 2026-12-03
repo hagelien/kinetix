@@ -102,10 +102,16 @@ async function seedWikiFactEdit(authorUserId: number, slug = 'oksymorfon') {
     .values({
       slug,
       title: 'Oksymorfon',
-      pageType: 'drug_monograph',
+      pageType: 'topic',
       content: {
-        version: 2,
-        sections: { pk: { body: { type: 'doc', content: [] } } },
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2, sectionId: 'pk' },
+            content: [{ type: 'text', text: 'Farmakokinetikk' }],
+          },
+        ],
       },
       status: 'published',
       createdBy: authorUserId,

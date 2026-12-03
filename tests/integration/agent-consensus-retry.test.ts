@@ -338,8 +338,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -424,11 +424,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -600,11 +597,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -898,8 +892,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -970,11 +964,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1053,11 +1044,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1108,11 +1096,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1184,11 +1169,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1238,11 +1220,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1328,11 +1307,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1399,11 +1375,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1544,11 +1517,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1623,11 +1593,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1693,11 +1660,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: admin,
         updatedBy: admin,
@@ -1823,11 +1787,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: admin,
         updatedBy: admin,
@@ -1906,11 +1867,8 @@ describe('agent consensus hold, re-stamp and retry', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: {
-          version: 2,
-          sections: { pk: { body: { type: 'doc', content: [] } } },
-        },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: author.userId,
         updatedBy: author.userId,
@@ -1979,8 +1937,8 @@ describe('T3 adjudication holds agent consensus (issue 17)', () => {
       .values({
         slug: 'diazepam',
         title: 'Diazepam',
-        pageType: 'drug_monograph',
-        content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+        pageType: 'topic',
+        content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
         status: 'published',
         createdBy: admin,
         updatedBy: admin,

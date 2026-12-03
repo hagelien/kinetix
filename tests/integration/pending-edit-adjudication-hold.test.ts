@@ -106,8 +106,17 @@ async function seedHeldCandidate() {
     .values({
       slug: 'diazepam',
       title: 'Diazepam',
-      content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
-      pageType: 'drug_monograph',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2, sectionId: 'pk' },
+            content: [{ type: 'text', text: 'Farmakokinetikk' }],
+          },
+        ],
+      },
+      pageType: 'topic',
       status: 'published',
       createdBy: person,
       updatedBy: person,

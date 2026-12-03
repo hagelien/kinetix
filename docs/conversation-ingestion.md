@@ -1,8 +1,8 @@
 # Ingesting a conversation into Kinetix
 
 Carry the scientifically reusable part of a ChatGPT or Claude conversation into
-Kinetix — source-level parameter observations, atomic monograph and topic facts,
-and, rarely, a new topic page — without ever letting the model write to the
+Kinetix — source-level parameter observations, atomic facts on standalone wiki
+pages, and, rarely, a new topic page — without ever letting the model write to the
 database.
 
 ```
@@ -171,19 +171,16 @@ written straight into `parameter_entries` and folded into a recomputed aggregate
 is more unverified content than one checkbox should stand for. Both still refuse
 an unread source outright, and those claims still belong in `blockedCandidates`.
 
-**Wiki fact** → a supplied `pageId` is cross-checked against everything else the
-target claims: a monograph target must name a monograph, a topic target a topic,
-and a monograph must belong to the drug the item names. Two identifiers that
-disagree are a block, not a coin flip — a right drug with a wrong id would
-otherwise publish onto another drug's page with nothing in the gate to show it.
-Then staged as a `wiki_fact` pending edit and approved by you in the
+**Wiki fact** → drug pages carry parameters only, so a fact aimed at one is
+blocked (`drug_page_text_retired`) whether it names the drug (`pageType:
+"monograph"`), the page id or the slug; facts belong on standalone wiki pages. A
+supplied `pageId` is cross-checked against the `pageSlug` when both are given:
+two identifiers that disagree are a block, not a coin flip. Then staged as a `wiki_fact` pending edit and approved by you in the
 same request. If the approval fails, the staged row is retired rather than left
 `pending`: an item this run reported as failed must not stay in the review queue
 where someone who never saw the run could approve it. The fact splice, the `wiki_revisions` row, the HTML regeneration
 and the conflict marking are the review queue's own code; the pending row left
-behind records who accepted it and when. A drug whose monograph went missing
-gets one minted first (`ensureDrugMonograph`), the same invariant repair drug
-creation runs.
+behind records who accepted it and when.
 
 **Topic page proposal** → the gate names the parent page it would be filed
 under and the category links it would publish, including the proposed category
@@ -283,4 +280,4 @@ with this one.
   worth doing, but as its own change rather than a side effect of ingesting a
   conversation.
 - **Fact reorder** is not offered — the contract has no such operation, and the
-  monograph approval path does not support it either.
+  fact approval path does not support it either.
