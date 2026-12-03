@@ -73,9 +73,11 @@ async function seedQueueWorld(): Promise<{ verifierAgentId: number }> {
   const [page] = await db
     .insert(wikiPages)
     .values({
-      slug: 'diazepam',
-      title: 'Diazepam',
-      pageType: 'drug_monograph',
+      // A topic page: text drafts against a drug page are no longer served
+      // by the review queues (api/_lib/live-review-targets.ts).
+      slug: 'benzodiazepines',
+      title: 'Benzodiazepines',
+      pageType: 'topic',
       content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
       status: 'published',
       createdBy: authorId,

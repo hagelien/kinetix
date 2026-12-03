@@ -40,6 +40,11 @@ import { getUserFromRequest } from "./_lib/auth.js";
 import { agentVerificationTargetTypeSchema } from "./_lib/schemas.js";
 import { resolveActiveAgent } from "./_lib/agent-verifications.js";
 import {
+  parameterRevisionIsLive,
+  pendingEditIsNotDrugPageText,
+  wikiPageIsNotDrugPage,
+} from "./_lib/live-review-targets.js";
+import {
   agentVerdictReconsiderations,
   agentVerifications,
   citations,
@@ -498,6 +503,19 @@ export async function fetchSingleCandidate(args: {
 }
 
 /**
+ * A predicate that applies to the queue's scan for new work, not to a lookup
+ * of a target the caller already holds by id. A case file being built, a
+ * reconsideration, or an escalation item fetched by id keeps its payload even
+ * after the target stops being live, so in-flight work is not cut off.
+ */
+function onlyInQueueScan(
+  args: { targetId?: number },
+  predicate: SQL,
+): SQL | undefined {
+  return args.targetId == null ? predicate : undefined;
+}
+
+/**
  * A target-id lookup and an age-cutoff scan are the same predicate shape —
  * "which row(s) qualify" — so every fetchCandidates branch below uses this to
  * pick one without duplicating its other four predicates (author exclusion,
@@ -575,6 +593,8 @@ async function fetchCandidates(args: {
               includeJudged: args.includeJudged,
               revisitAbstainedBefore: args.revisitAbstainedBefore },
             ),
+            // Only the live value of each drug parameter (live-review-targets.ts).
+            onlyInQueueScan(args, parameterRevisionIsLive()),
           ),
         )
         .orderBy(asc(drugParameterRevisions.createdAt), asc(drugParameterRevisions.id))
@@ -621,6 +641,8 @@ async function fetchCandidates(args: {
           and(
             idOrAgeFilter(wikiRevisions.id, wikiRevisions.createdAt, args),
             eq(wikiPages.status, "published"),
+            // Drug-page text is retired (live-review-targets.ts).
+            onlyInQueueScan(args, wikiPageIsNotDrugPage()),
             notAuthoredByCaller(wikiRevisions.createdBy, args),
             unverifiedByAgent("wiki_revision", wikiRevisions.id, args.agentId, {
               ignoreImplicit: args.selfReviewEnabled,
@@ -936,6 +958,9 @@ async function fetchCandidates(args: {
             // honest — otherwise a queue full of old draft edits could
             // starve later eligible work below the cap.
             pendingEditWikiVisibility(),
+            // Drug-page text drafts can no longer be approved
+            // (live-review-targets.ts).
+            onlyInQueueScan(args, pendingEditIsNotDrugPageText()),
           ),
         )
         .orderBy(asc(pendingEdits.submittedAt), asc(pendingEdits.id))

@@ -545,9 +545,11 @@ describe('agent escalation queue — citation identifier inconsistency trigger',
       .values({ type: 'doi', identifier: '10.1000/clean' })
       .returning({ id: citations.id });
 
-    const revision = (over: Record<string, unknown>) => ({
+    // One parameter each: a revision a later one of the same parameter
+    // replaced is no longer live and stays out of the feed.
+    const revision = (parameter: string, over: Record<string, unknown>) => ({
       drugId,
-      parameter: 'clearance',
+      parameter,
       oldValue: null,
       newValue: { median: 1 },
       createdBy: authorId,
@@ -555,17 +557,17 @@ describe('agent escalation queue — citation identifier inconsistency trigger',
     });
     const [viaArray] = await db
       .insert(drugParameterRevisions)
-      .values(revision({ referenceIds: [conflictedId] }))
+      .values(revision('clearance', { referenceIds: [conflictedId] }))
       .returning({ id: drugParameterRevisions.id });
     // The legacy shape: an EMPTY array beside a populated singular id. A
     // match on the array alone silently misses exactly these rows.
     const [viaLegacyId] = await db
       .insert(drugParameterRevisions)
-      .values(revision({ referenceId: conflictedId, referenceIds: [] }))
+      .values(revision('half_life', { referenceId: conflictedId, referenceIds: [] }))
       .returning({ id: drugParameterRevisions.id });
     const [uncited] = await db
       .insert(drugParameterRevisions)
-      .values(revision({ referenceId: cleanCitation!.id }))
+      .values(revision('volume_of_distribution', { referenceId: cleanCitation!.id }))
       .returning({ id: drugParameterRevisions.id });
 
     const { body } = await callFeed(verifierUserId);
