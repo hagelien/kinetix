@@ -87,7 +87,6 @@ import {
   lockDrugsCitingCitations,
 } from './parameter-entries-store.js';
 import { applyApprovedEdit } from './pending-edits-helpers.js';
-import { ensureDrugMonograph } from './monograph-helpers.js';
 import { generateSlug } from './slug.js';
 import { ensureTopicSectionIds, extractPlaintext, renderHtml } from './tiptap-utils.js';
 import {
@@ -97,15 +96,7 @@ import {
   type ParameterEntryInput,
 } from '../../src/lib/parameterEntries.js';
 import { isDrugParameterId } from '../../src/lib/drugParameters.js';
-import {
-  createFactNode,
-  isFactNode,
-  isMonographContentV2,
-  iterateSectionBodies,
-  wrapV1AsV2,
-  type MonographContentV2,
-} from '../../src/lib/monographContent.js';
-import { isMonographSectionId } from '../../src/lib/monographSections.js';
+import { createFactNode, isFactNode } from '../../src/lib/monographContent.js';
 import {
   extractTopicSections,
   isValidTopicSectionId,
@@ -1155,14 +1146,6 @@ function factNodeText(node: unknown): string {
 
 /** Every fact node stored under one section of a page, in document order. */
 function sectionFacts(page: ResolvedPage, sectionId: string): unknown[] {
-  if (page.pageType === 'drug_monograph') {
-    const content: MonographContentV2 = isMonographContentV2(page.content)
-      ? (page.content as MonographContentV2)
-      : wrapV1AsV2(page.content);
-    return iterateSectionBodies(content)
-      .filter((chunk) => chunk.sectionId === sectionId)
-      .flatMap((chunk) => (chunk.body.content ?? []).filter(isFactNode));
-  }
   const section = extractTopicSections(
     page.content as { content?: unknown[] } | null,
   ).find((s) => s.sectionId === sectionId);
@@ -1170,8 +1153,7 @@ function sectionFacts(page: ResolvedPage, sectionId: string): unknown[] {
 }
 
 /**
- * Locate a fact anywhere on the page — section, and on a monograph the field
- * within it.
+ * Locate a fact anywhere on the page.
  *
  * Anchoring on where the fact ACTUALLY is, rather than where the conversation
  * expected it, is what makes replace/remove survive an editor having moved it in
@@ -1183,19 +1165,6 @@ function findFactAnywhere(
   page: ResolvedPage,
   factId: string,
 ): { sectionId: string; fieldId?: string; node: unknown } | null {
-  if (page.pageType === 'drug_monograph') {
-    const content: MonographContentV2 = isMonographContentV2(page.content)
-      ? (page.content as MonographContentV2)
-      : wrapV1AsV2(page.content);
-    for (const chunk of iterateSectionBodies(content)) {
-      for (const node of chunk.body.content ?? []) {
-        if (isFactNode(node) && node.attrs.factId === factId) {
-          return { sectionId: chunk.sectionId, fieldId: chunk.fieldId, node };
-        }
-      }
-    }
-    return null;
-  }
   for (const section of extractTopicSections(
     page.content as { content?: unknown[] } | null,
   )) {
@@ -1270,36 +1239,6 @@ async function loadPageBySlug(db: Db, slug: string): Promise<ResolvedPage | null
     })
     .from(wikiPages)
     .where(eq(wikiPages.slug, slug))
-    .limit(1);
-  return (row as ResolvedPage | undefined) ?? null;
-}
-
-/**
- * The drug's monograph — the page whose `drug_cid` is its `drugs.id` — without
- * creating one (the plan pass writes nothing). Never looked up by PubChem CID:
- * that number can be another drug's id (25C-NBOMe id=281 vs carbon monoxide
- * pubchem_cid=281), and a page keyed by it is that drug's monograph.
- */
-async function findMonographForDrug(
-  db: Db,
-  drug: ResolvedDrug,
-): Promise<ResolvedPage | null> {
-  const [row] = await db
-    .select({
-      id: wikiPages.id,
-      slug: wikiPages.slug,
-      title: wikiPages.title,
-      pageType: wikiPages.pageType,
-      content: wikiPages.content,
-      drugCid: wikiPages.drugCid,
-    })
-    .from(wikiPages)
-    .where(
-      and(
-        eq(wikiPages.pageType, 'drug_monograph'),
-        eq(wikiPages.drugCid, drug.id),
-      ),
-    )
     .limit(1);
   return (row as ResolvedPage | undefined) ?? null;
 }
@@ -2051,20 +1990,14 @@ export async function liveFactVerdict(
   if (!page) return { verdict: 'page_gone' };
 
   if (target.operation === 'add') {
-    // A monograph's sections come from a fixed schema; a topic or entity page's
-    // are headings in its own content, and one can be deleted. `sectionFacts`
-    // cannot tell "no such section" from "section with no facts" — both are
-    // `[]` — so ask the page directly, exactly as the planner does.
-    if (page.pageType === 'drug_monograph') {
-      if (!isMonographSectionId(target.sectionId)) {
-        return { verdict: 'section_gone' };
-      }
-    } else {
-      const known = extractTopicSections(
-        page.content as { content?: unknown[] } | null,
-      ).map((s) => s.sectionId);
-      if (!known.includes(target.sectionId)) return { verdict: 'section_gone' };
-    }
+    // A page's sections are headings in its own content, and one can be
+    // deleted. `sectionFacts` cannot tell "no such section" from "section with
+    // no facts" — both are `[]` — so ask the page directly, exactly as the
+    // planner does. A drug page has no text sections, so nothing lands there.
+    const known = extractTopicSections(
+      page.content as { content?: unknown[] } | null,
+    ).map((s) => s.sectionId);
+    if (!known.includes(target.sectionId)) return { verdict: 'section_gone' };
     const incoming = (target.statement ?? '').trim();
     if (
       sectionFacts(page, target.sectionId).some(
@@ -2146,50 +2079,17 @@ async function planWikiFactItem(
   });
 
   // ── Target page ──
-  // A monograph is addressed through its drug (the model has no page ids), and
-  // a drug that lost its monograph to historical drift gets one minted on
-  // apply — `ensureDrugMonograph` is the same invariant repair drug creation
-  // runs, not a licence to publish into a page that should not exist.
-  let page: ResolvedPage | null = null;
-  let monographDrug: ResolvedDrug | null = null;
+  // Drug pages carry parameters only, so a fact aimed at one is refused
+  // whichever way it names the page: by drug, by id or by slug. Facts belong
+  // on standalone wiki pages.
+  if (item.target.pageType === 'monograph') {
+    return blocked('drug_page_text_retired', null);
+  }
+  let page: ResolvedPage;
   if (item.target.pageId != null) {
-    page = await loadPage(db, item.target.pageId);
-    if (!page) return blocked('page_not_found', `id ${item.target.pageId}`);
-
-    // A page id is an assertion, not a fact. The bundle also says what KIND of
-    // page it is and, for a monograph, whose — and a model that gets the id
-    // wrong while getting the drug right would otherwise publish morphine's
-    // fact onto codeine's monograph, with nothing in the gate to show it. Same
-    // reasoning as the drug identity cross-check: when two identifiers are
-    // supplied and disagree, neither reading is safe to write.
-    const monographTarget = item.target.pageType === 'monograph';
-    if (monographTarget !== (page.pageType === 'drug_monograph')) {
-      return blocked(
-        'page_identity_conflict',
-        `${item.target.pageType} ≠ ${page.pageType}`,
-        page,
-      );
-    }
-    if (monographTarget && item.target.drug) {
-      const resolvedDrug = await resolveDrugTarget(db, item.target.drug);
-      if (!resolvedDrug.ok) {
-        return blocked(resolvedDrug.reason, resolvedDrug.detail, page);
-      }
-      const [row] = await db
-        .select({ drugCid: wikiPages.drugCid })
-        .from(wikiPages)
-        .where(eq(wikiPages.id, page.id))
-        .limit(1);
-      if (row?.drugCid !== resolvedDrug.drug.id) {
-        return blocked(
-          'page_identity_conflict',
-          `page ${page.id} is not ${resolvedDrugLabel(resolvedDrug.drug)}'s monograph`,
-          page,
-        );
-      }
-      monographDrug = resolvedDrug.drug;
-      base.notes.push(...resolvedDrug.notes);
-    }
+    const byId = await loadPage(db, item.target.pageId);
+    if (!byId) return blocked('page_not_found', `id ${item.target.pageId}`);
+    page = byId;
     if (item.target.pageSlug && item.target.pageSlug !== page.slug) {
       return blocked(
         'page_identity_conflict',
@@ -2197,56 +2097,42 @@ async function planWikiFactItem(
         page,
       );
     }
-  } else if (item.target.pageType === 'monograph') {
-    if (!item.target.drug) return blocked('drug_missing', null);
-    const resolved = await resolveDrugTarget(db, item.target.drug);
-    if (!resolved.ok) return blocked(resolved.reason, resolved.detail);
-    monographDrug = resolved.drug;
-    base.notes.push(...resolved.notes);
-    page = await findMonographForDrug(db, resolved.drug);
   } else if (item.target.pageSlug) {
-    page = await loadPageBySlug(db, item.target.pageSlug);
-    if (!page) return blocked('page_not_found', item.target.pageSlug);
+    const bySlug = await loadPageBySlug(db, item.target.pageSlug);
+    if (!bySlug) return blocked('page_not_found', item.target.pageSlug);
+    page = bySlug;
   } else {
     return blocked('page_unresolvable', null);
+  }
+  if (page.pageType === 'drug_monograph') {
+    return blocked('drug_page_text_retired', null, page);
   }
 
   const sectionId = item.target.sectionId;
 
   // ── Section ──
-  // Monograph sections come from the fixed schema; topic sections are minted
-  // into the page's own headings, so an unknown id there means the heading the
-  // conversation aimed at is not on the page.
-  if (page) {
-    if (page.pageType === 'drug_monograph') {
-      if (!isMonographSectionId(sectionId)) {
-        return blocked('section_unknown', sectionId, page);
-      }
-    } else if (page.pageType === 'topic' || page.pageType === 'entity_monograph') {
-      if (!isValidTopicSectionId(sectionId)) {
-        return blocked('section_invalid', sectionId, page);
-      }
-      const known = extractTopicSections(
-        page.content as { content?: unknown[] } | null,
-      ).map((s) => s.sectionId);
-      if (!known.includes(sectionId)) {
-        return blocked('section_not_found', sectionId, page);
-      }
-    } else {
-      return blocked('page_type_unsupported', page.pageType, page);
+  // Sections are minted into the page's own headings, so an unknown id means
+  // the heading the conversation aimed at is not on the page.
+  if (page.pageType === 'topic' || page.pageType === 'entity_monograph') {
+    if (!isValidTopicSectionId(sectionId)) {
+      return blocked('section_invalid', sectionId, page);
     }
-  } else if (!isMonographSectionId(sectionId)) {
-    // No monograph yet: only the fixed monograph schema can be validated ahead
-    // of the page existing.
-    return blocked('section_unknown', sectionId);
+    const known = extractTopicSections(
+      page.content as { content?: unknown[] } | null,
+    ).map((s) => s.sectionId);
+    if (!known.includes(sectionId)) {
+      return blocked('section_not_found', sectionId, page);
+    }
+  } else {
+    return blocked('page_type_unsupported', page.pageType, page);
   }
 
-  const facts = page ? sectionFacts(page, sectionId) : [];
+  const facts = sectionFacts(page, sectionId);
   const withPage = {
     ...base,
-    pageId: page?.id ?? null,
-    pageTitle: page?.title ?? null,
-    pageType: page?.pageType ?? 'drug_monograph',
+    pageId: page.id,
+    pageTitle: page.title,
+    pageType: page.pageType,
     sectionFactCount: facts.length,
     existingReferences: [] as WikiFactItemPlan['existingReferences'],
   };
@@ -2266,7 +2152,6 @@ async function planWikiFactItem(
 
   if (item.operation === 'replace' || item.operation === 'remove') {
     if (!item.factId) return blocked('fact_anchor_missing', null, page);
-    if (!page) return blocked('page_not_found', null);
     const found = findFactAnywhere(page, item.factId);
     if (!found) return blocked('fact_not_found', item.factId, page);
     if (found.sectionId !== sectionId) {
@@ -2399,20 +2284,7 @@ async function planWikiFactItem(
       existingStatement,
     },
     execute: async (actor) => {
-      const db2 = getDb();
-      let targetPage = page;
-      if (!targetPage && monographDrug) {
-        const ensured = await ensureDrugMonograph(
-          db2,
-          {
-            id: monographDrug.id,
-            names: monographDrug.names as Record<'nb' | 'en', string>,
-          },
-          actor.userId,
-        );
-        targetPage = await loadPage(db2, ensured.page.id);
-      }
-      if (!targetPage) return null;
+      const targetPage = page;
 
       const finalReferenceIds = item.sourceKeys
         .map((key) => sources.citationIdByKey.get(key))

@@ -32,17 +32,6 @@ import { useCan } from "@/lib/usePermissions";
 import { normalizeAliases } from "@/lib/drugNames";
 import { resolveDrugName } from "@/lib/drugNames";
 import { activeLangCode } from "@/lib/useDrugName";
-import {
-  emptyMonographContentV2,
-  isMonographContentV2,
-  wrapV1AsV2,
-  type MonographContentV2,
-} from "@/lib/monographContent";
-import {
-  MonographSectionsEditor,
-  type MonographSectionsEditorHandle,
-} from "./MonographSectionsEditor";
-import type { MonographSectionId } from "@/lib/monographSections";
 import "@/styles/wiki-prose.css";
 
 /**
@@ -57,6 +46,9 @@ function formatMwCandidate(value: number, lang: string): string {
   }).format(value);
   return `${formatted} g/mol`;
 }
+
+/** What a drug page is saved with: it carries parameters, never text. */
+const EMPTY_DRUG_PAGE_CONTENT = { type: "doc", content: [] } as const;
 
 export interface NewDrugFormFields {
   /** Per-language names; at least one entry required. */
@@ -87,9 +79,8 @@ interface WikiEditorProps {
   pageType?: string;
   slug?: string;
   /**
-   * Wiki page id; only set in edit mode for an existing page. The
-   * monograph section editor uses this to gate the per-section "Add fact"
-   * affordance on a real target the API can route to.
+   * Wiki page id; only set in edit mode for an existing page. Keeps the page
+   * itself out of the parent picker.
    */
   pageId?: number;
   drugCid?: number;
@@ -109,12 +100,6 @@ interface WikiEditorProps {
    * so the kinetix + PubChem lookups run immediately for it.
    */
   initialSearchQuery?: string;
-  /**
-   * Monograph sections to show in the section editor — the prose of the tab
-   * the author came from. Omitted, every section is shown. Hidden sections
-   * keep their content and are saved unchanged.
-   */
-  monographSectionIds?: readonly MonographSectionId[];
   onSave: (
     title: string,
     content: unknown,
@@ -137,7 +122,6 @@ export function WikiEditor({
   initialParentTitle = null,
   initialNewDrug,
   initialSearchQuery = "",
-  monographSectionIds,
   onSave,
   onCancel,
 }: WikiEditorProps) {
@@ -214,10 +198,6 @@ export function WikiEditor({
       ? "search"
       : "form",
   );
-  // Bumped on Back to search to force the per-section TipTap editor and
-  // any other content-bearing children to remount with cleared state.
-  // Internal TipTap state survives a content prop change otherwise.
-  const [draftEpoch, setDraftEpoch] = useState(0);
   const [parentId, setParentId] = useState<number | null>(
     initialParentId ?? null,
   );
@@ -265,21 +245,11 @@ export function WikiEditor({
       setCreationStage("search");
     }
   }, [mode, selectedPageType, selectedDrugCid]);
-  // Drug monographs use the per-section editor (#276); topic pages keep the
-  // legacy single-surface editor. Determined from the live page type so the
+  // A drug page carries parameters only, so it has no text editor: creating
+  // one makes the drug and an empty page, and its values are entered in their
+  // own boxes afterwards. Determined from the live page type so the
   // create-mode radio toggles correctly without a remount.
   const isMonographMode = selectedPageType === "drug_monograph";
-
-  // v2 envelope state for monograph mode. v1 input is wrapped on first
-  // mount so existing pages can be opened directly in the section editor.
-  const [monographContent, setMonographContent] = useState<MonographContentV2>(
-    () => {
-      if (isMonographContentV2(initialContent)) return initialContent;
-      if (initialContent) return wrapV1AsV2(initialContent);
-      return emptyMonographContentV2();
-    },
-  );
-  const monographEditorRef = useRef<MonographSectionsEditorHandle | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -342,8 +312,7 @@ export function WikiEditor({
       // create mode; topic drafts are unaffected even if the stage state
       // wasn't reset after a topic→monograph→topic toggle.
       if (isMonographCreate && creationStage === "search") return;
-      // Topic pages still use the single legacy editor; monographs gather
-      // their content from the per-section editor's imperative handle.
+      // Only topic pages have a text editor; a drug page is saved empty.
       if (!isMonographMode && !editor) return;
       setError("");
 
@@ -424,8 +393,8 @@ export function WikiEditor({
           parentId:
             parentId !== (initialParentId ?? null) ? parentId : undefined,
         };
-        let content = isMonographMode
-          ? (monographEditorRef.current?.getContent() ?? monographContent)
+        let content: unknown = isMonographMode
+          ? EMPTY_DRUG_PAGE_CONTENT
           : editor!.getJSON();
         // #348: when an admin authors or edits a topic page through the
         // legacy whole-page editor, every new heading lands without a
@@ -459,7 +428,6 @@ export function WikiEditor({
       isMonographMode,
       isMonographCreate,
       creationStage,
-      monographContent,
       newDrugNameNb,
       newDrugNameEn,
       newDrugNameShort,
@@ -640,52 +608,24 @@ export function WikiEditor({
     setNewDrugPubchemCid("");
     setNewDrugMolecularWeight("");
     setNewDrugMwResolved(null);
-    setMonographContent(emptyMonographContentV2());
-    // Force the per-section editor to remount with the cleared content.
-    // Without bumping the key it keeps its internal TipTap state and a
-    // subsequent save would publish the previous drug's prose.
-    setDraftEpoch((n) => n + 1);
   }, []);
 
   function handleCiteReferenceCreated(ref: ReferenceRow) {
-    if (isMonographMode) {
-      // Targets the most recently focused section editor; falls back to
-      // `summary` when nothing has been focused yet. In #303 hard mode
-      // (edit flow, pageId set) the section editor is read-only —
-      // skip the programmatic insert so the cite panel can't smuggle a
-      // footnote into prose around the atomic-fact pipeline. The
-      // citation row is still saved to the page's references table by
-      // the panel itself; contributors attach it to a new claim via
-      // the AddFactPanel.
-      const active = monographEditorRef.current?.getActiveEditor();
-      if (active?.isEditable) {
-        active.commands.insertFootnote(ref.id);
-      }
-    } else {
-      editor?.commands.insertFootnote(ref.id);
-    }
+    editor?.commands.insertFootnote(ref.id);
     // Keep cite panel open for adding more references
   }
 
   // Footnote ids extracted live from the editor content. Re-derived on every
   // doc update so the references panel below the editor stays in sync as
-  // citations are inserted, removed, or pasted. In monograph mode the v2
-  // envelope already updates on every section edit, so a useMemo over
-  // monographContent gives us the same liveness without per-section
-  // subscriptions.
+  // citations are inserted, removed, or pasted. A drug page has no text, so
+  // it cites nothing here.
   const [topicFootnoteRefIds, setTopicFootnoteRefIds] = useState<number[]>(
     () =>
       initialContent && !isMonographMode
         ? extractFootnoteIds(initialContent)
         : [],
   );
-  const monographFootnoteIds = useMemo(
-    () => (isMonographMode ? extractFootnoteIds(monographContent) : []),
-    [isMonographMode, monographContent],
-  );
-  const footnoteRefIds = isMonographMode
-    ? monographFootnoteIds
-    : topicFootnoteRefIds;
+  const footnoteRefIds = isMonographMode ? [] : topicFootnoteRefIds;
   // Memoize a stable array reference keyed on the comma-joined ids so the
   // bibliography hook doesn't refetch on every keystroke.
   const footnoteIdsKey = footnoteRefIds.join(",");
@@ -714,9 +654,7 @@ export function WikiEditor({
   }, [editor, isMonographMode]);
 
   // Track which footnote (if any) the cursor is currently on, so the panel
-  // below can highlight that entry. Topic mode walks the single editor's
-  // selection; monograph mode receives the active reference id from the
-  // currently focused section editor via callback.
+  // below can highlight that entry.
   const [activeReferenceId, setActiveReferenceId] = useState<number | null>(
     null,
   );
@@ -842,10 +780,8 @@ export function WikiEditor({
           ) : null}
           {/*
             #310: whole-page Save / Submit-for-review is admin-only.
-            Non-admins still need the route reachable so they can use the
-            atomic-fact panels (AddFactPanel / EditFactPanel) embedded in
-            MonographSectionsEditor below — those POST `wiki_fact` edits
-            on their own and don't depend on these page-level buttons.
+            Non-admins reach topic pages through the atomic-fact editor
+            instead (see WikiEdit), which posts `wiki_fact` edits on its own.
           */}
         </div>
       </div>
@@ -1146,33 +1082,10 @@ export function WikiEditor({
               </p>
             </div>
 
-            {/* Editor surface — drug monographs use the per-section editor; topic
-            pages keep the legacy single TipTap surface with toolbar. Monograph
-            *creation* renders no content editor at all: a new monograph is
-            created as an empty shell, and its sections and PK parameters are
-            authored afterwards through their own dedicated editors. */}
-            {isMonographCreate ? null : isMonographMode ? (
-              <div className="space-y-3">
-                {/*
-              #303 hard mode: the monograph section editors are only
-              reached in edit flow (pageId always set) and are read-only;
-              inserting a footnote into prose would silently orphan the
-              citation row. Contributors attach citations to a new claim
-              through the AddFactPanel's own ReferenceInput, so no
-              standalone cite affordance is rendered here.
-            */}
-                <MonographSectionsEditor
-                  key={draftEpoch}
-                  ref={monographEditorRef}
-                  initialContent={monographContent}
-                  onContentChange={setMonographContent}
-                  onActiveReferenceChange={setActiveReferenceId}
-                  pageId={pageId ?? null}
-                  drugId={selectedDrugCid ?? drugCid ?? null}
-                  visibleSectionIds={monographSectionIds}
-                />
-              </div>
-            ) : (
+            {/* Editor surface — topic pages only. A drug page carries
+            parameters only, so creating one renders no text editor: the page
+            is created empty and its values are entered in their own boxes. */}
+            {isMonographMode ? null : (
               <div className="border border-border rounded-lg overflow-hidden">
                 {editor && (
                   <EditorToolbar
