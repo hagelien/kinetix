@@ -141,8 +141,8 @@ async function seedApprovableFact(
       // into a real `pk` section. `applyApprovedWikiFact` branches on
       // pageType, and a topic page would send this down the flat-doc path
       // where `pk` is not a section at all.
-      pageType: 'drug_monograph',
-      content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+      pageType: 'topic',
+      content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
       status: 'published',
       createdBy: authorId,
       updatedBy: authorId,

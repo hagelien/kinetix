@@ -94,7 +94,7 @@ export function WikiPage() {
   // Edit link visible to contributor+ only - `authenticated` is the
   // default read-only role and the API would 403 every fact submission
   // they made. Admins land in the legacy whole-page editor; everyone
-  // else lands in TopicSectionsEditor / MonographSectionsEditor.
+  // else lands in TopicSectionsEditor. Drug pages have no Edit link.
   // /wiki/:slug/edit hosts both workflows, so the link follows either
   // capability — the editor then shows only the saves the caller holds.
   // Both hooks run unconditionally; `||` would short-circuit the second.

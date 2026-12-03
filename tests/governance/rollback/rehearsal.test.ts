@@ -124,8 +124,8 @@ async function createPendingEdit(): Promise<World> {
     .values({
       slug: 'diazepam',
       title: 'Diazepam',
-      pageType: 'drug_monograph',
-      content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+      pageType: 'topic',
+      content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2, sectionId: 'pk' }, content: [{ type: 'text', text: 'Farmakokinetikk' }] }] },
       status: 'published',
       createdBy: authorId,
       updatedBy: authorId,
