@@ -35,7 +35,7 @@ import {
   referenceIdList,
   KINETIX_SPACE,
 } from './support.js';
-import { parameterRevisionIsLive } from '../../../live-review-targets.js';
+import { parameterRevisionHasReadableSource, parameterRevisionIsLive } from '../../../live-review-targets.js';
 
 export const DRUG_PARAMETER_REVISION_TYPE = 'drug_parameter_revision';
 
@@ -128,9 +128,16 @@ export const drugParameterRevisionAdapter: KnowledgeTargetAdapter<
         createdBy: drugParameterRevisions.createdBy,
       })
       .from(drugParameterRevisions)
-      // Only the live value of each drug parameter, as the legacy queue does
+      // Only the live value of each drug parameter, and not while every paper
+      // it cites is still awaited, as the legacy queue does
       // (live-review-targets.ts).
-      .where(and(lt(drugParameterRevisions.createdAt, olderThan), parameterRevisionIsLive()))
+      .where(
+        and(
+          lt(drugParameterRevisions.createdAt, olderThan),
+          parameterRevisionIsLive(),
+          parameterRevisionHasReadableSource(),
+        ),
+      )
       .orderBy(asc(drugParameterRevisions.createdAt), asc(drugParameterRevisions.id))
       .limit(limit);
     return rows.map((r) => ({

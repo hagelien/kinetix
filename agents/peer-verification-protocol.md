@@ -96,6 +96,13 @@ escalation feed applies the same rule. A lookup by id (`?targetType=&targetId=`)
 still serves such a row, so a case file or reconsideration already in flight
 resolves its target.
 
+**Readable sources only.** The batch also holds back a parameter revision or
+pending edit whose every cited paper already has an open full-text request and
+none has a stored PDF. Nobody can read those papers yet, so a verdict could only
+abstain on access; the row comes back by itself once a PDF is stored or the
+request closes. A row that cites no paper, or cites one that is stored or not
+yet requested, is served as before, and a lookup by id still serves it.
+
 Query parameters:
 
 | param            | default | notes                                                     |

@@ -74,7 +74,9 @@ import {
   unverifiedByAgent,
 } from "./agent-verifications-queue.js";
 import {
+  parameterRevisionHasReadableSource,
   parameterRevisionIsLive,
+  pendingEditHasReadableSource,
   pendingEditIsNotDrugPageText,
   reviewTargetIsLive,
   wikiPageIsNotDrugPage,
@@ -449,6 +451,7 @@ async function fetchEligibleIdsOfType(
             }),
             pendingEditWikiVisibility(),
             pendingEditIsNotDrugPageText(),
+            pendingEditHasReadableSource(),
           ),
         );
       return rows.map((r) => ({ targetType: "pending_edit" as const, targetId: r.id }));
@@ -468,6 +471,7 @@ async function fetchEligibleIdsOfType(
               { ignoreImplicit: args.selfReviewEnabled },
             ),
             parameterRevisionIsLive(),
+            parameterRevisionHasReadableSource(),
           ),
         );
       return rows.map((r) => ({ targetType: "drug_parameter_revision" as const, targetId: r.id }));

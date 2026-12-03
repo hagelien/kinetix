@@ -21,6 +21,13 @@ import { drugParameterRevisions, pendingEdits, wikiPages } from '../../db/schema
  *   `wiki_section` or `wiki_page` draft against one. Standalone wiki pages are
  *   unaffected, and so is `wiki_new`, which still creates new drugs.
  *
+ * - **A parameter edit whose every cited paper is still awaited.** When each
+ *   reference has an open PDF request and no stored PDF, somebody has already
+ *   tried every lawful route to the full text and failed, so the next reviewer
+ *   can only repeat that search and abstain. In the 120 days to 2026-12-03,
+ *   165 of 851 access-related abstentions were cast in exactly that state.
+ *   The edit comes back on its own once a PDF is stored or the request closes.
+ *
  * These predicates are for the *queues* that pick what agents work on next.
  * A lookup by a known id (a case file, a reconsideration) keeps serving the
  * row, so work already in flight is not cut off.
@@ -100,4 +107,49 @@ export function reviewTargetIsLive(
     )
     else true
   end)`;
+}
+
+/**
+ * The citations a proposal cites: `reference_ids`, or the legacy singular
+ * `reference_id` when that array is empty or null. The SQL twin of
+ * `effectiveProposalReferenceIds` in `src/lib/parameterEntries.ts`.
+ */
+function effectiveReferenceIds(referenceIds: PgColumn, referenceId: PgColumn): SQL {
+  return sql`(case when coalesce(cardinality(${referenceIds}), 0) > 0
+    then ${referenceIds}
+    else array_remove(array[${referenceId}]::integer[], null) end)`;
+}
+
+/**
+ * True unless the proposal cites at least one paper and every paper it cites
+ * is awaited: an open PDF request, no stored PDF. A proposal citing nothing,
+ * or citing any paper Kinetix holds or nobody has asked for, stays served.
+ * Served by `pdf_requests_citation_idx` and `citation_pdfs_citation_idx`.
+ */
+function hasReadableSource(ids: SQL): SQL {
+  return sql`not (
+    cardinality(${ids}) > 0
+    and not exists (
+      select 1 from unnest(${ids}) as cited(citation_id)
+      where exists (
+          select 1 from citation_pdfs cp where cp.citation_id = cited.citation_id
+        )
+        or not exists (
+          select 1 from pdf_requests pr
+          where pr.citation_id = cited.citation_id and pr.status = 'open'
+        )
+    )
+  )`;
+}
+
+/** Use where `drug_parameter_revisions` is in the FROM clause unaliased. */
+export function parameterRevisionHasReadableSource(): SQL {
+  return hasReadableSource(
+    effectiveReferenceIds(drugParameterRevisions.referenceIds, drugParameterRevisions.referenceId),
+  );
+}
+
+/** Use where `pending_edits` is in the FROM clause unaliased. */
+export function pendingEditHasReadableSource(): SQL {
+  return hasReadableSource(effectiveReferenceIds(pendingEdits.referenceIds, pendingEdits.referenceId));
 }
