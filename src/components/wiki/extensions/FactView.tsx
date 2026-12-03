@@ -10,7 +10,7 @@ import {
  * children via `NodeViewContent` so the inner paragraph stays editable in
  * place; adds a small "Edit" affordance in the corner that fires the
  * extension's `onEdit` callback with the fact's identity + plaintext +
- * references. The MonographSectionEditor uses that callback to open the
+ * references. The hosting editor uses that callback to open the
  * EditFactPanel for a `wiki_fact replace`/`remove` submission.
  *
  * The Edit button shows whenever the host has wired an `onEdit` handler,
