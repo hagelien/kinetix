@@ -28,7 +28,6 @@ import {
 } from '../../db/schema.js';
 import { parseConversationIngestion } from '../../src/lib/conversationIngestion.js';
 import { applyIngestion } from '../../api/_lib/conversationIngestionStore.js';
-import { ensureDrugMonograph } from '../../api/_lib/monograph-helpers.js';
 import {
   resetIntegrationDb,
   setupIntegrationDb,
@@ -41,7 +40,7 @@ let db: IntegrationDb;
 let humanId: number;
 let agentUserId: number;
 let drugId: number;
-let monographId: number;
+let factPageId: number;
 
 beforeAll(async () => {
   db = await setupIntegrationDb();
@@ -76,12 +75,29 @@ beforeEach(async () => {
     pubchemCid: 5288826,
     searchKey: 'morfin\tmorphine',
   });
-  const ensured = await ensureDrugMonograph(
-    db as never,
-    { id: drugId, names: { nb: 'Morfin', en: 'Morphine' } },
-    humanId,
-  );
-  monographId = ensured.page.id;
+  // Drug pages carry no text, so the fact goes on a standalone page.
+  const [factPage] = await db
+    .insert(wikiPages)
+    .values({
+      slug: 'morfin-i-obduksjonsmateriale',
+      title: 'Morfin i obduksjonsmateriale',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2, sectionId: 'forensic' },
+            content: [{ type: 'text', text: 'Rettsmedisin' }],
+          },
+        ],
+      } as never,
+      pageType: 'topic',
+      status: 'published',
+      createdBy: humanId,
+      updatedBy: humanId,
+    })
+    .returning({ id: wikiPages.id });
+  factPageId = factPage!.id;
 });
 
 const BUNDLE = {
@@ -107,8 +123,8 @@ const BUNDLE = {
     {
       type: 'wiki_fact',
       target: {
-        pageType: 'monograph',
-        drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+        pageType: 'topic',
+        pageSlug: 'morfin-i-obduksjonsmateriale',
         sectionId: 'forensic',
       },
       operation: 'add',
@@ -132,7 +148,7 @@ async function assertNothingWritten() {
   const [page] = await db
     .select({ content: wikiPages.content })
     .from(wikiPages)
-    .where(eq(wikiPages.id, monographId));
+    .where(eq(wikiPages.id, factPageId));
   expect(JSON.stringify(page!.content)).not.toContain('forråtnelsesgrad');
 }
 
@@ -157,7 +173,9 @@ describe('conversation ingestion — agent focus gate', () => {
     await assertNothingWritten();
   });
 
-  it('skips an agent wiki item for a drug outside a methods focus', async () => {
+  it('skips an agent wiki item under a methods focus', async () => {
+    // A methods focus admits the drug pages of its components, and those
+    // carry no text, so it leaves the agents no page to write a fact on.
     const other = await seedDrug(db, { slug: 'kokain' });
     const [method] = await db
       .insert(analyticalMethods)
@@ -180,30 +198,6 @@ describe('conversation ingestion — agent focus gate', () => {
       reason: 'agent_focus_out_of_scope',
     });
     await assertNothingWritten();
-  });
-
-  it('applies an agent wiki item the methods focus does name', async () => {
-    // The control: same actor, same bundle, a focus whose components include
-    // this monograph's drug.
-    const [method] = await db
-      .insert(analyticalMethods)
-      .values({ code: 'M2', name: 'Screening' })
-      .returning({ id: analyticalMethods.id });
-    await db
-      .insert(analyticalMethodComponents)
-      .values({ methodId: method!.id, drugId });
-    await db
-      .insert(agentFocusConfig)
-      .values({ id: 1, mode: 'methods', methodIds: [method!.id] });
-
-    const result = await applyIngestion(parse({ idempotencyKey: 'conv-focus-03' }), {
-      userId: agentUserId,
-      accept: [0],
-    });
-
-    expect(result.items[0]).not.toMatchObject({
-      reason: 'agent_focus_out_of_scope',
-    });
   });
 
   it('does not gate a human admin while the switch is on', async () => {

@@ -34,7 +34,11 @@ vi.mock('../../api/_lib/agent-verifications.js', async (orig) => ({
   isActiveAgentUser: async () => false,
 }));
 
-import { editAddsDrugPageText } from '../../api/_lib/drug-page-text.ts';
+import {
+  DRUG_PAGE_CONTENT,
+  contentForNewPage,
+  editAddsDrugPageText,
+} from '../../api/_lib/drug-page-text.ts';
 import pendingEditsHandler from '../../api/pending-edits.ts';
 import wikiPagesHandler from '../../api/wiki/pages.ts';
 
@@ -123,6 +127,20 @@ describe('editAddsDrugPageText', () => {
     expect(await editAddsDrugPageText('wiki_new', null)).toBe(false);
     expect(await editAddsDrugPageText('parameter', 42)).toBe(false);
     expect(select).not.toHaveBeenCalled();
+  });
+});
+
+describe('contentForNewPage', () => {
+  const prose = { type: 'doc', content: [{ type: 'paragraph' }] };
+
+  it('creates a drug page empty, whatever text was sent', () => {
+    expect(contentForNewPage('drug_monograph', prose)).toBe(DRUG_PAGE_CONTENT);
+    expect(DRUG_PAGE_CONTENT).toEqual({ type: 'doc', content: [] });
+  });
+
+  it('keeps the text of a standalone page', () => {
+    expect(contentForNewPage('topic', prose)).toBe(prose);
+    expect(contentForNewPage('entity_monograph', prose)).toBe(prose);
   });
 });
 
