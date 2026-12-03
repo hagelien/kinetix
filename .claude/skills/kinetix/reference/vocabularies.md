@@ -119,23 +119,6 @@ observation carries a single value — never a low..high range.
 Only `reported` means the number is printed in the source. Anything else
 needs `context.derivation.assumptions`.
 
-## Monograph section ids
-
-Use the id, never a translated title. Every drug already has a monograph;
-never propose a new page for a drug that exists.
-
-| id | Norwegian | English |
-| --- | --- | --- |
-| `pd` | Farmakodynamikk | Pharmacodynamics |
-| `pk` | Farmakokinetikk | Pharmacokinetics |
-| `metabolism` | Biotransformasjon, metabolitter og prodrugs | Biotransformation, metabolites, precursors and prodrugs |
-| `medical_use` | Medisinsk bruk | Medical use |
-| `non_medical_use` | Ikke-medisinsk bruk og misbruk | Non-medical use, misuse and abuse |
-| `effects` | Effekter, bivirkninger og komplikasjoner | Effects, adverse effects and complications |
-| `toxicity` | Toksisitet og overdose | Toxicity and overdose |
-| `analytical` | Analytisk toksikologi | Analytical toxicology |
-| `forensic` | Forensisk tolkning | Forensic interpretation |
-
 ## Source types
 
 `pmid`, `doi`, `url`

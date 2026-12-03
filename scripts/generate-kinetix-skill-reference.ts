@@ -5,8 +5,8 @@
  *   npx tsx scripts/generate-kinetix-skill-reference.ts --check  # fail when stale
  *
  * The `kinetix` skill runs in a chat window with no connection to this codebase,
- * so it cannot look up which parameter ids exist, what units they take, or which
- * monograph sections are real. Left guessing, a model invents plausible ones
+ * so it cannot look up which parameter ids exist or what units they take. Left
+ * guessing, a model invents plausible ones
  * (`morphineCodeineRatio`, `forensic_toxicology`) and the bundle fails at the
  * boundary. This writes the closed vocabularies into the skill folder so the
  * model authors against the same registry the app enforces.
@@ -29,7 +29,6 @@ import {
   type DrugParameterId,
 } from '../src/lib/drugParameters.js';
 import { entryUnitsForParameter } from '../src/lib/parameterUnits.js';
-import { MONOGRAPH_SECTIONS } from '../src/lib/monographSections.js';
 import {
   REFERENCE_MATRICES,
   REFERENCE_SCENARIOS,
@@ -262,22 +261,10 @@ function build(): string {
   lines.push('needs `context.derivation.assumptions`.');
   lines.push('');
 
-  // ── Monograph sections ──
-  lines.push('## Monograph section ids');
-  lines.push('');
-  lines.push(
-    'Use the id, never a translated title. Every drug already has a monograph;',
-  );
-  lines.push('never propose a new page for a drug that exists.');
-  lines.push('');
-  lines.push('| id | Norwegian | English |');
-  lines.push('| --- | --- | --- |');
-  for (const section of MONOGRAPH_SECTIONS) {
-    lines.push(
-      `| \`${section.id}\` | ${section.titleNb} | ${section.titleEn} |`,
-    );
-  }
-  lines.push('');
+  // Drug pages carry parameters only (api/_lib/drug-page-text.ts), so no
+  // monograph section id is a valid wiki_fact target any more; listing them
+  // would invite facts the import blocks.
+
   lines.push('## Source types');
   lines.push('');
   lines.push('`pmid`, `doi`, `url`');
@@ -310,7 +297,7 @@ if (check) {
   if (existing !== markdown) {
     console.error(
       '✗ .claude/skills/kinetix/reference/vocabularies.md is stale — the registry or\n' +
-        '  monograph sections changed without regenerating it. Run: npm run skill:reference',
+        '  reference concentrations changed without regenerating it. Run: npm run skill:reference',
     );
     process.exit(1);
   }
