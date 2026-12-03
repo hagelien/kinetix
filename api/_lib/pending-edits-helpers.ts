@@ -124,6 +124,10 @@ import { recordImplicitAgentApproval } from './agent-verifications.js';
 import { fireAgentHookForActorAsync, isAgentUser } from './agentHooks.js';
 import { notifyEditDecision } from './editDecisionNotifications.js';
 import { isSiteLandingPageUrl } from '../../src/lib/publicDatabaseRecord.js';
+import {
+  DrugPageTextRetiredError,
+  contentForNewPage,
+} from './drug-page-text.js';
 
 /**
  * Typed error for `wiki_fact` approval invariant failures (unknown
@@ -1046,11 +1050,17 @@ export async function applyApprovedEdit(
         preflight.editType === 'wiki_section' ||
         preflight.editType === 'wiki_fact')
     ) {
-      await db
-        .select({ id: wikiPages.id })
+      const [lockedPage] = await db
+        .select({ id: wikiPages.id, pageType: wikiPages.pageType })
         .from(wikiPages)
         .where(eq(wikiPages.id, preflight.targetId))
-        .for('no key update');
+        .for('no key update')
+        .limit(1);
+      // Drug pages carry parameters only, so no approval publishes text onto
+      // one, whichever door it came through.
+      if (lockedPage?.pageType === 'drug_monograph') {
+        throw new DrugPageTextRetiredError();
+      }
     }
 
     const [edit] = await db
@@ -2112,11 +2122,14 @@ async function applyApprovedEditEffects(
         );
       }
     }
-    await assertDrugLinksResolve(db, edit.proposedValue, 'wiki_new');
+    // A drug page is created empty, so a draft queued with text before drug
+    // pages lost theirs publishes none of it.
+    const proposedContent = contentForNewPage(newPageType, edit.proposedValue);
+    await assertDrugLinksResolve(db, proposedContent, 'wiki_new');
     // Guarantee topic-page section anchors at approval time too, so an
     // agent- or human-authored wiki_new whose client skipped minting still
     // lands with targetable headings.
-    const newContent = ensureTopicSectionIds(newPageType, edit.proposedValue);
+    const newContent = ensureTopicSectionIds(newPageType, proposedContent);
     const contentHtml = renderHtml(newContent);
     const contentPlaintext = extractPlaintext(newContent);
 

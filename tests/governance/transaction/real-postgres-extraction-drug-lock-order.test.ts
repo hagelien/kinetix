@@ -5,9 +5,12 @@
  * Three paths take both locks:
  *
  * - **A paper-extraction fact filed on a drug monograph** (`POST
- *   /api/pending-edits`, the drug-scoped branch) takes the drug's advisory lock
- *   (`lockDrugForEntryApplicability`) and then re-checks the run's claim, which
- *   share-locks the job row (`liveClaimCitationId({ forShare: true })`).
+ *   /api/pending-edits`, the drug-scoped branch) took the drug's advisory lock
+ *   (`lockDrugForEntryApplicability`) and then re-checked the run's claim, which
+ *   share-locks the job row (`liveClaimCitationId({ forShare: true })`). Drug
+ *   pages now carry no text, so that submission is refused before it takes
+ *   either lock; its describe block pins that, and keeps the by-hand sequence
+ *   as the negative control.
  * - **A drug merge** (`mergeDrugs`) takes both drugs' advisory locks first and
  *   later rewrites `paper_extraction_jobs.target_drug_ids`.
  * - **A citation merge** (`mergeCitations`) locks the loser's open jobs
@@ -328,37 +331,25 @@ describe.skipIf(!hasRealPostgres)(
       }
 
       it(
-        'files the fact and settles the merge, instead of deadlocking on drug vs. job',
+        'refuses the fact before it takes a lock, so the merge settles',
         async () => {
           const merge = mergeGroupPausedAfterFirstFold(heldLoser, () =>
             mergeCitations(getDb(), winner, entryLoser, { actorUserId: authorId }),
           );
           await merge.firstFolded;
 
-          // The merge holds the run's job row. The submission takes the drug
-          // lock and waits for the job behind it.
-          const submitting = submitFact();
-          await blockedOn('paper_extraction_jobs');
+          // The merge holds the run's job row. A drug page carries no text,
+          // so the submission is refused before it takes the drug lock or
+          // touches the job: it answers at once instead of queueing behind
+          // the merge.
+          const response = await submitFact();
+          expect(response.statusCode).toBe(422);
+          expect(JSON.parse(response.body)).toMatchObject({
+            code: 'drug_page_text_retired',
+          });
           merge.resume();
 
-          const [mergeOutcome, submitOutcome] = await Promise.allSettled([
-            merge.done,
-            submitting,
-          ]);
-
-          if (mergeOutcome.status === 'rejected') {
-            expect(sqlState(mergeOutcome.reason)).not.toBe(DEADLOCK_DETECTED);
-            throw mergeOutcome.reason;
-          }
-          expect(submitOutcome.status).toBe('fulfilled');
-          const response = (submitOutcome as PromiseFulfilledResult<{
-            statusCode: number;
-            body: string;
-          }>).value;
-          expect(response.body).not.toContain('deadlock');
-          expect(response.statusCode).toBe(201);
-
-          const { first, second } = mergeOutcome.value as {
+          const { first, second } = (await merge.done) as {
             first: CitationMergeStats;
             second: CitationMergeStats;
           };
@@ -367,32 +358,9 @@ describe.skipIf(!hasRealPostgres)(
             deferredReason: 'extraction_in_flight',
             inFlightExtractionJobId: jobId,
           });
-          // The second fold needed the drug the submission held. It stood
-          // aside before writing anything rather than waiting while the group
-          // holds the job the submission is waiting for.
-          expect(second).toMatchObject({
-            deferred: true,
-            deferredReason: 'drug_locked',
-            lockedDrugId: drugId,
-            rowsRepointed: 0,
-          });
-
-          const filed = await db
-            .select({ targetId: pendingEdits.targetId, referenceId: pendingEdits.referenceId })
-            .from(pendingEdits);
-          expect(filed).toEqual([{ targetId: pageId, referenceId: heldLoser }]);
-
-          // Nothing was half-applied: the entry still cites its own row, and
-          // the pair folds cleanly once the drug is free.
-          const refold = await runInPoolTransaction(() =>
-            mergeCitations(getDb(), winner, entryLoser, { actorUserId: authorId }),
-          );
-          expect(refold.deferred).toBeUndefined();
-          expect(refold.summaryRecompute).toBe('ran');
-          const entries = await db
-            .select({ citationId: parameterEntries.citationId })
-            .from(parameterEntries);
-          expect(entries).toEqual([{ citationId: winner }]);
+          // Nobody held the drug, so the second fold ran rather than stood aside.
+          expect(second.deferred).toBeUndefined();
+          expect(await db.select().from(pendingEdits)).toEqual([]);
         },
         LOCK_TIMEOUT_MS * 3,
       );

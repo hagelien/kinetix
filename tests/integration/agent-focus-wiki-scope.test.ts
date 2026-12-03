@@ -273,7 +273,9 @@ describe('POST /api/pending-edits — agent focus gate', () => {
   it('refuses an agent wiki_fact under mode=parameters', async () => {
     const author = await seedAuthor();
     const agentUserId = await seedAgent();
-    const page = await seedPage(author);
+    // A standalone page: drug pages take no text at all, which would
+    // answer before the focus gate does.
+    const page = await seedPage(author, { pageType: 'topic' });
     const citationId = await seedAdmissibleCitation(db, { createdBy: author });
     await db
       .insert(agentFocusConfig)
@@ -295,7 +297,9 @@ describe('POST /api/pending-edits — agent focus gate', () => {
     // submission chain is free to reject the request for unrelated reasons.
     const author = await seedAuthor();
     const agentUserId = await seedAgent();
-    const page = await seedPage(author);
+    // A standalone page: drug pages take no text at all, which would
+    // answer before the focus gate does.
+    const page = await seedPage(author, { pageType: 'topic' });
     const citationId = await seedAdmissibleCitation(db, { createdBy: author });
     await db.insert(agentFocusConfig).values({ id: 1, mode: 'all' });
 
@@ -311,7 +315,9 @@ describe('POST /api/pending-edits — agent focus gate', () => {
     // checked only inside the mode switch would let the fact straight through.
     const author = await seedAuthor();
     const agentUserId = await seedAgent();
-    const page = await seedPage(author);
+    // A standalone page: drug pages take no text at all, which would
+    // answer before the focus gate does.
+    const page = await seedPage(author, { pageType: 'topic' });
     const citationId = await seedAdmissibleCitation(db, { createdBy: author });
     await db
       .insert(agentFocusConfig)
@@ -402,7 +408,9 @@ describe('POST /api/pending-edits — whole-page agent writes', () => {
   it('refuses an agent wiki_page while the switch is on', async () => {
     const author = await seedAuthor();
     const agentUserId = await seedAgent();
-    const page = await seedPage(author);
+    // A standalone page: drug pages take no text at all, which would
+    // answer before the focus gate does.
+    const page = await seedPage(author, { pageType: 'topic' });
     await db
       .insert(agentFocusConfig)
       .values({ id: 1, mode: 'all', skipWikiContent: true });
@@ -633,7 +641,9 @@ describe('PATCH /api/pending-edits — agent focus gate', () => {
     // fresh submission is refused.
     const author = await seedAuthor();
     const agentUserId = await seedAgent();
-    const page = await seedPage(author);
+    // A standalone page: drug pages take no text at all, which would
+    // answer before the focus gate does.
+    const page = await seedPage(author, { pageType: 'topic' });
     const citationId = await seedAdmissibleCitation(db, { createdBy: author });
     const editId = await seedOpenFact(agentUserId, page, citationId);
     await db
