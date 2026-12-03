@@ -24,7 +24,8 @@ import { ROUTE_IDS } from '../src/lib/kinetics-core';
  * The Cmax curation instructions must not drift from the dose-context schema
  * (#1346).
  *
- * `agents/drug-db-maintainer.md` is the only place the maintenance routine
+ * `agents/maintainer/parameters.md` (the parameter module of the
+ * maintainer manual) is the only place the maintenance routine
  * learns what a Cmax reading carries. A field the prompt never names is a
  * field the routine never fills, and the failure is silent: the entry is
  * accepted, stays visible, and is excluded from the per-dose headline for a
@@ -35,7 +36,7 @@ import { ROUTE_IDS } from '../src/lib/kinetics-core';
  */
 
 const prompt = readFileSync(
-  resolve(process.cwd(), 'agents/drug-db-maintainer.md'),
+  resolve(process.cwd(), 'agents/maintainer/parameters.md'),
   'utf8',
 );
 

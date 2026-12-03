@@ -16,7 +16,8 @@ import { DRUG_COVERAGE_AREA_IDS } from '../src/lib/drugCoverageAreas';
  * as "replace all of it with nothing", and approving the proposal deletes the
  * drug's routes, metabolite edges and mechanisms. Nothing in the stack refuses
  * it, which is exactly why the prompt has to carry the mapping and why the
- * mapping needs a test: `agents/drug-db-maintainer.md` is the only place the
+ * mapping needs a test: `agents/maintainer/parameters.md` (the parameter module of the
+ * maintainer manual) is the only place the
  * maintenance routine learns these shapes, and a renamed write key would
  * otherwise be discovered as missing catalog data.
  *
@@ -26,7 +27,7 @@ import { DRUG_COVERAGE_AREA_IDS } from '../src/lib/drugCoverageAreas';
  * write key — so neither the schema nor the prompt can move alone.
  */
 
-const PROMPT_PATH = resolve(process.cwd(), 'agents/drug-db-maintainer.md');
+const PROMPT_PATH = resolve(process.cwd(), 'agents/maintainer/parameters.md');
 const prompt = readFileSync(PROMPT_PATH, 'utf8');
 
 /**
