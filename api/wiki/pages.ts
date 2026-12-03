@@ -39,6 +39,10 @@ import {
 import { inTransaction, runInPoolTransaction } from '../_lib/db.js';
 import { lockWikiPageShared } from '../_lib/wiki-page-lock.js';
 import { resolveOwningDrugIdForMonograph } from '../_lib/monograph-helpers.js';
+import {
+  DRUG_PAGE_TEXT_RETIRED,
+  DRUG_PAGE_TEXT_RETIRED_MESSAGE,
+} from '../_lib/drug-page-text.js';
 
 /**
  * Run the page-creation writes as one transaction, holding the per-drug
@@ -1169,6 +1173,26 @@ async function handleUpdate(
           return;
         }
       }
+    }
+  }
+
+  // Drug pages carry parameters only: refuse text on one, whether the page is
+  // already a drug page or this request would make it one. Title and other
+  // metadata updates (no `content`) still go through. Ahead of both branches
+  // below, so neither a direct write nor a queued proposal can carry it.
+  if (result.data.content !== undefined) {
+    const [current] = await getDb()
+      .select({ pageType: wikiPages.pageType })
+      .from(wikiPages)
+      .where(eq(wikiPages.slug, slug))
+      .limit(1);
+    if (
+      current &&
+      (current.pageType === 'drug_monograph' ||
+        result.data.pageType === 'drug_monograph')
+    ) {
+      error(res, 422, DRUG_PAGE_TEXT_RETIRED_MESSAGE, DRUG_PAGE_TEXT_RETIRED);
+      return;
     }
   }
 
