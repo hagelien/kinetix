@@ -105,6 +105,20 @@ Query parameters:
 | `minAgeMinutes`  | 5       | gives the submitter's implicit-approve row time to land   |
 | `revisit`        | —       | `abstained` only: the recovery pass below                 |
 | `abstainedBefore`| —       | required with `revisit`; ISO timestamp, not in the future |
+| `targetId`       | —       | with `targetType`: that one target, under the same rules  |
+| `packet`         | —       | `1` with `targetId` only: adds the verification packet    |
+
+**The verification packet.** `?targetType=<type>&targetId=<id>&packet=1`
+returns the item with a `packet` that holds what you would otherwise fetch one
+call at a time: every cited reference with its metadata, its paper review's
+verdict fields (`readInFull`, `conclusionSupport`, not the review text, which
+`review.path` serves), and its full-text state (`storedPdf` with the
+`pdfPath` to fetch, `openPdfRequest`); `missingReferenceIds` for cited ids
+with no citation row; for a parameter target, the drug parameter with
+`entryBacked` and its existing `entries`; and `referencesWithoutFullText`, the
+cited references with neither a stored PDF nor a read-in-full review. It
+carries no other reviewer's verdict, so it keeps the queue's blindness. Use it
+when you work one target at a time; a batch pull does not take it.
 
 When you omit `targetType`, the interleaved batch **reserves up to half its
 slots for `pending_edit`** before backfilling the rest oldest-first. Without

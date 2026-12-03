@@ -2,6 +2,8 @@
  * Pull-based discovery for agent peer verification.
  *
  *   GET ?targetType=&limit=&minAgeMinutes=
+ *   GET ?targetType=&targetId=[&packet=1]   one target, optionally with its
+ *                                            verification packet
  *
  * Returns up to `limit` targets the calling agent has not yet verified and
  * did not author. The response carries the target payload the agent needs to
@@ -65,6 +67,7 @@ import { isReadInFullUnverified } from "./_lib/pending-edits-helpers.js";
 import { readParameterValue } from "./_lib/drugs-helpers.js";
 import { getDrugParametersByDrugIds } from "./_lib/drugParameterStore.js";
 import { isDrugParameterId } from "./_lib/drugParameterIds.js";
+import { buildVerificationPacket } from "./_lib/verification-packet.js";
 import { resolveDrugName } from "../src/lib/drugNames.js";
 import {
   effectiveProposalReferenceIds,
@@ -215,6 +218,18 @@ export default withErrorHandling(
     // Requires a single targetType, since an id alone doesn't say which table
     // to look in.
     const targetIdParam = url.searchParams.get("targetId");
+    const packetParam = url.searchParams.get("packet");
+    if (packetParam != null && packetParam !== "1") {
+      error(res, 400, `Unknown packet "${packetParam}"; use packet=1`);
+      return;
+    }
+    const wantsPacket = packetParam === "1";
+    if (wantsPacket && targetIdParam == null) {
+      // A packet costs several reads per item; it is for the per-target
+      // lookup, not for a batch.
+      error(res, 400, "packet=1 requires targetType and targetId");
+      return;
+    }
     if (targetIdParam != null) {
       if (!singleType) {
         error(res, 400, "targetId requires targetType");
@@ -232,10 +247,26 @@ export default withErrorHandling(
         agentUserId: auth.userId,
         selfReviewEnabled: agent.selfReviewEnabled,
       });
+      // `&packet=1`: the item together with what a reviewer would otherwise
+      // fetch one call at a time (api/_lib/verification-packet.ts). Built
+      // from the item the eligibility rules above already returned, so it
+      // never reaches a target the plain lookup would withhold.
+      const items = item
+        ? [
+            wantsPacket
+              ? {
+                  ...item,
+                  packet: await buildVerificationPacket(
+                    item as { targetType: string; payload: Record<string, unknown> },
+                  ),
+                }
+              : item,
+          ]
+        : [];
       json(
         res,
         200,
-        { items: item ? [item] : [], agent: agentSummary },
+        { items, agent: agentSummary },
         { headers: PRIVATE_AGENT_QUEUE_HEADERS },
       );
       return;
