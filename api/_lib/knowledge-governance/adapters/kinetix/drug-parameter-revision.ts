@@ -7,7 +7,7 @@
  * drug it belongs to, exactly as the legacy queue serves it.
  */
 
-import { asc, eq, lt } from 'drizzle-orm';
+import { and, asc, eq, lt } from 'drizzle-orm';
 import { getDb } from '../../../db.js';
 import { drugParameterRevisions, drugs } from '../../../../../db/schema.js';
 import {
@@ -35,6 +35,7 @@ import {
   referenceIdList,
   KINETIX_SPACE,
 } from './support.js';
+import { parameterRevisionIsLive } from '../../../live-review-targets.js';
 
 export const DRUG_PARAMETER_REVISION_TYPE = 'drug_parameter_revision';
 
@@ -127,7 +128,9 @@ export const drugParameterRevisionAdapter: KnowledgeTargetAdapter<
         createdBy: drugParameterRevisions.createdBy,
       })
       .from(drugParameterRevisions)
-      .where(lt(drugParameterRevisions.createdAt, olderThan))
+      // Only the live value of each drug parameter, as the legacy queue does
+      // (live-review-targets.ts).
+      .where(and(lt(drugParameterRevisions.createdAt, olderThan), parameterRevisionIsLive()))
       .orderBy(asc(drugParameterRevisions.createdAt), asc(drugParameterRevisions.id))
       .limit(limit);
     return rows.map((r) => ({

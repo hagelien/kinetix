@@ -54,6 +54,7 @@ import {
   referenceIdList,
   KINETIX_SPACE,
 } from './support.js';
+import { pendingEditIsNotDrugPageText } from '../../../live-review-targets.js';
 
 export const PENDING_EDIT_TYPE = 'pending_edit';
 
@@ -309,6 +310,9 @@ export const pendingEditAdapter: KnowledgeTargetAdapter<
           eq(pendingEdits.status, 'pending'),
           lt(pendingEdits.submittedAt, olderThan),
           reviewerVisiblePendingEdit(),
+          // Drug-page text drafts can no longer be approved, as in the legacy
+          // queue (live-review-targets.ts).
+          pendingEditIsNotDrugPageText(),
         ),
       )
       .orderBy(asc(pendingEdits.submittedAt), asc(pendingEdits.id))

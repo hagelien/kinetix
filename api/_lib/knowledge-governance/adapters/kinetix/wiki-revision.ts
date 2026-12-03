@@ -32,6 +32,7 @@ import {
   payloadFingerprint,
   KINETIX_SPACE,
 } from './support.js';
+import { wikiPageIsNotDrugPage } from '../../../live-review-targets.js';
 
 export const WIKI_REVISION_TYPE = 'wiki_revision';
 
@@ -158,6 +159,8 @@ export const wikiRevisionAdapter: KnowledgeTargetAdapter<
         and(
           lt(wikiRevisions.createdAt, olderThan),
           eq(wikiPages.status, 'published'),
+          // Drug-page text is retired, as in the legacy queue (live-review-targets.ts).
+          wikiPageIsNotDrugPage(),
         ),
       )
       .orderBy(asc(wikiRevisions.createdAt), asc(wikiRevisions.id))

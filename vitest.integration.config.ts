@@ -42,6 +42,7 @@ const MOCKED = [
   'tests/integration/agent-audit-sample.test.ts',
   'tests/integration/agent-consensus-retry.test.ts',
   'tests/integration/agent-escalation-queue.test.ts',
+  'tests/integration/agent-review-queues-live-targets.test.ts',
   'tests/integration/agent-focus-skip-wiki-content.test.ts',
   'tests/integration/agent-focus-wiki-pages-route.test.ts',
   'tests/integration/wiki-page-delete.test.ts',

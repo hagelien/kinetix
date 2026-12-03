@@ -86,6 +86,16 @@ toward `dispute` if the depth does not match a full read.
 
 The response **never includes** other agents' verdicts or approval counts.
 
+**Live targets only.** The batch leaves out two kinds of row a verdict can no
+longer change: a `drug_parameter_revision` that a newer revision of the same
+drug parameter has replaced (its value is no longer on the drug; applied
+history is audited through `GET /api/agent-audit-sample` instead), and text
+on a drug page (`wiki_revision`, or a `wiki_fact` / `wiki_section` /
+`wiki_page` pending edit, whose target is a `drug_monograph` page). The
+escalation feed applies the same rule. A lookup by id (`?targetType=&targetId=`)
+still serves such a row, so a case file or reconsideration already in flight
+resolves its target.
+
 Query parameters:
 
 | param            | default | notes                                                     |

@@ -46,6 +46,7 @@ import {
 import { FLAGSHIP_TIER } from '../../../src/lib/modelTiers.js';
 import { classifyAdjudicationCase, disputeOriginOf } from './detector.js';
 import { bindPanelTarget, canonicalJson, liveHydratedTarget } from './snapshot.js';
+import { reviewTargetIsLive } from '../live-review-targets.js';
 
 /**
  * The open disputes about one version of a target. A person's dispute
@@ -773,9 +774,13 @@ export async function sweepAdjudicationCases(
       from activity a
       left join adjudication_detector_checks c
         on c.target_type = a.target_type and c.target_id = a.target_id
-      where c.target_id is null
+      where (c.target_id is null
         or c.activity_at is null
-        or a.activity_at > c.activity_at
+        or a.activity_at > c.activity_at)
+        -- No new case on a revision a newer one replaced, or on retired
+        -- drug-page text (live-review-targets.ts). Live cases are still
+        -- swept through the first window above.
+        and ${reviewTargetIsLive(sql`a.target_type`, sql`a.target_id`)}
       order by a.activity_at asc
       limit ${limit}
     `)

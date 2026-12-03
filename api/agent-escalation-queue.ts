@@ -73,6 +73,12 @@ import {
   pendingEditWikiVisibility,
   unverifiedByAgent,
 } from "./agent-verifications-queue.js";
+import {
+  parameterRevisionIsLive,
+  pendingEditIsNotDrugPageText,
+  reviewTargetIsLive,
+  wikiPageIsNotDrugPage,
+} from "./_lib/live-review-targets.js";
 import { agentVerificationTargetTypeSchema } from "./_lib/schemas.js";
 import {
   agentVerifications,
@@ -382,6 +388,10 @@ async function fetchEligibleDisputedTargets(
             and ${agentVerifications.targetType} = ${disputes.targetType}
             and ${agentVerifications.targetId} = ${disputes.targetId}
         )`,
+        // Inside the scan, before DISPUTE_SCAN_CAP: most open revision
+        // disputes sit on revisions a newer one has replaced, and they would
+        // otherwise fill the cap (live-review-targets.ts).
+        reviewTargetIsLive(disputes.targetType, disputes.targetId),
       ),
     )
     .groupBy(disputes.targetType, disputes.targetId)
@@ -438,6 +448,7 @@ async function fetchEligibleIdsOfType(
               ignoreImplicit: args.selfReviewEnabled,
             }),
             pendingEditWikiVisibility(),
+            pendingEditIsNotDrugPageText(),
           ),
         );
       return rows.map((r) => ({ targetType: "pending_edit" as const, targetId: r.id }));
@@ -456,6 +467,7 @@ async function fetchEligibleIdsOfType(
               args.agentId,
               { ignoreImplicit: args.selfReviewEnabled },
             ),
+            parameterRevisionIsLive(),
           ),
         );
       return rows.map((r) => ({ targetType: "drug_parameter_revision" as const, targetId: r.id }));
@@ -469,6 +481,7 @@ async function fetchEligibleIdsOfType(
           and(
             inArray(wikiRevisions.id, ids),
             eq(wikiPages.status, "published"),
+            wikiPageIsNotDrugPage(),
             notAuthoredByCaller(wikiRevisions.createdBy, args),
             unverifiedByAgent("wiki_revision", wikiRevisions.id, args.agentId, {
               ignoreImplicit: args.selfReviewEnabled,
@@ -629,6 +642,7 @@ async function fetchAdminFlagCandidates(
             args.agentId,
             { ignoreImplicit: args.selfReviewEnabled },
           ),
+          parameterRevisionIsLive(),
         ),
       )
       .orderBy(desc(drugParameterRevisions.createdAt))
@@ -753,6 +767,7 @@ async function fetchConcordanceGapCandidates(
             args.agentId,
             { ignoreImplicit: args.selfReviewEnabled },
           ),
+          parameterRevisionIsLive(),
         ),
       )
       .orderBy(desc(drugParameterRevisions.createdAt))
@@ -818,6 +833,7 @@ async function fetchRejectionHistoryCandidates(
           ignoreImplicit: args.selfReviewEnabled,
         }),
         pendingEditWikiVisibility(),
+        pendingEditIsNotDrugPageText(),
         sql`not (${pendingEdits.editType} = 'param_entry' and (${pendingEdits.proposedValue} ->> 'op') = 'create')`,
         exists(
           db
@@ -960,6 +976,7 @@ async function fetchConflictedCitationCandidates(
           // against a draft page), leaving every later eligible target
           // permanently outside the scan.
           pendingEditWikiVisibility(),
+          pendingEditIsNotDrugPageText(),
         ),
       )
       .orderBy(asc(pendingEdits.submittedAt), asc(pendingEdits.id))
@@ -973,6 +990,7 @@ async function fetchConflictedCitationCandidates(
             drugParameterRevisions.referenceId,
             drugParameterRevisions.referenceIds,
           ),
+          parameterRevisionIsLive(),
           notAuthoredByCaller(drugParameterRevisions.createdBy, args),
           unverifiedByAgent(
             "drug_parameter_revision",
@@ -998,6 +1016,7 @@ async function fetchConflictedCitationCandidates(
       .where(
         and(
           eq(wikiPages.status, "published"),
+          wikiPageIsNotDrugPage(),
           jsonCitesConflictedCitation(wikiRevisions.content),
           notAuthoredByCaller(wikiRevisions.createdBy, args),
           unverifiedByAgent("wiki_revision", wikiRevisions.id, args.agentId, {
