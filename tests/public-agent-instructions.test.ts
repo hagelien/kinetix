@@ -14,13 +14,17 @@ import {
   PUBLIC_INSTRUCTION_PATHS,
   sha256,
   projectPublicInstruction,
+  MAINTAINER_MODULES,
 } from "../scripts/lib/public-agent-instructions";
 
 const roots: string[] = [];
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), "kinetix-public-instructions-"));
   roots.push(root);
-  for (const file of PUBLIC_INSTRUCTION_PATHS) {
+  for (const file of [
+    ...PUBLIC_INSTRUCTION_PATHS,
+    ...Object.values(MAINTAINER_MODULES),
+  ]) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(
       path.join(root, file),
@@ -46,7 +50,9 @@ describe("public instruction publication boundary", () => {
     }
     const file = "agents/drug-db-maintainer.md";
     const source = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-    const projected = projectPublicInstruction(file, source);
+    const readModule = (module: string) =>
+      readFileSync(module, "utf8").replace(/\r\n/g, "\n");
+    const projected = projectPublicInstruction(file, source, readModule);
     for (const number of ["1", "4", "8"]) {
       const section = source
         .match(new RegExp("^## " + number + "\\.[\\s\\S]*?(?=^## )", "m"))![0]
@@ -67,12 +73,17 @@ describe("public instruction publication boundary", () => {
     expect(projected).toContain(
       "Record this run's token usage as the T2 routine's own end-of-cycle step says",
     );
+    // The fact-support rule and section 11 now live in the manual's modules;
+    // the extract still carries them in full.
     expect(projected).toContain(
-      source
+      readModule(MAINTAINER_MODULES.wikiContent)
         .match(/^### How many references a fact needs\n[\s\S]*?(?=^### )/m)![0]
         .trim(),
     );
-    expect(projected).toContain("## 11. Writing rules — paper reviews");
+    // Private paths inside it are rewritten, so compare its opening paragraph.
+    const section11Opening = readModule(MAINTAINER_MODULES.paperReviews)
+      .match(/^## 11\.[^\n]*\n\n[^\n]+/m)![0];
+    expect(projected).toContain(section11Opening);
   });
   it("publishes only the reviewed allowlist, with verifiable Unicode contents and one revision", () => {
     const root = fixture();
