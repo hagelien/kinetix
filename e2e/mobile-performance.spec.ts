@@ -271,10 +271,10 @@ test("M00 opt-in production performance baseline", async ({
 
       start = performance.now();
       await hit.click();
-      await expect(page).toHaveURL(/\/wiki\/mobile-a\/chemistry$/, {
+      await expect(page).toHaveURL(/\/wiki\/mobile-a$/, {
         timeout: 60_000,
       });
-      await expect(page.getByTestId("monograph-tab-nav")).toBeVisible();
+      await expect(page.getByTestId("drug-page-box-chemistry")).toBeVisible();
       await expect(page.locator("main")).toContainText("Syntetisk monografi");
       await nextPaint(page);
       timings.searchToMonographMs = performance.now() - start;
@@ -297,12 +297,12 @@ test("M00 opt-in production performance baseline", async ({
             (await page.locator("aside").first().boundingBox())?.width,
         )
         .toBe(28);
-      const pk = page
-        .getByTestId("monograph-tab-nav")
-        .locator('a[href="/wiki/mobile-a/pharmacokinetics"]');
+      // Every box is on the one page now; the former tab switch is a jump to
+      // the pharmacokinetics box.
+      const pk = page.getByTestId("drug-page-box-pharmacokinetics");
       start = performance.now();
-      await pk.click();
-      await expect(pk).toHaveAttribute("aria-current", "page");
+      await pk.scrollIntoViewIfNeeded();
+      await expect(pk).toBeInViewport();
       await expect(
         page.getByTestId("parameter-value-sources-halfLife"),
       ).toContainText("2–4");

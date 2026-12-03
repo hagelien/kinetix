@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Header } from '@/components/Header';
 import { useAuthStore } from '@/stores/authStore';
@@ -243,15 +243,14 @@ describe('Header', () => {
     expect(tag.getAttribute('title')).toBe('siteNotice.underDevelopment');
   });
 
-  it('shows no drug name or tab menu without an active drug', () => {
+  it('shows no drug name without an active drug', () => {
     useDrugStore.setState({ activeDrug: null });
     renderHeader('/references');
 
     expect(screen.queryByTestId('header-active-drug')).toBeNull();
-    expect(screen.queryByTestId('monograph-tab-nav')).toBeNull();
   });
 
-  it('names the active drug and links its monograph tabs on any page', () => {
+  it('names the active drug and links its page, with no tab menu', () => {
     useDrugStore.setState({
       activeDrug: {
         id: '1',
@@ -262,91 +261,33 @@ describe('Header', () => {
     });
     renderHeader('/references');
 
-    expect(screen.getByTestId('header-active-drug').textContent).toBe(
-      'Paracetamol',
-    );
-    const tabs = screen.getByTestId('monograph-tab-nav');
-    const pk = within(tabs).getByRole('link', {
-      name: 'parameterGroups.pharmacokinetics',
-    });
-    expect(pk.getAttribute('href')).toBe('/wiki/paracetamol/pharmacokinetics');
+    const link = screen.getByTestId('header-active-drug');
+    expect(link.textContent).toBe('Paracetamol');
+    expect(link.getAttribute('href')).toBe('/wiki/paracetamol');
+    // Every parameter box is on the drug page itself; there is no menu.
+    expect(screen.queryByTestId('monograph-tab-nav')).toBeNull();
     expect(
-      within(tabs).getByRole('link', { name: 'parameterGroups.postmortem' }),
-    ).toBeTruthy();
-    // Off the monograph, no tab is marked current.
-    expect(within(tabs).queryByRole('link', { current: 'page' })).toBeNull();
+      screen.queryByRole('link', { name: 'parameterGroups.pharmacokinetics' }),
+    ).toBeNull();
   });
 
-  it('keeps the tab menu on a monograph route when the drug lookup failed', () => {
+  it("links the open drug page's own slug when the drug row carries none", () => {
     useDrugStore.setState({
-      activeDrug: null,
+      activeDrug: {
+        id: '1',
+        names: { nb: 'paracetamol' },
+        _dbId: 7,
+      } as never,
       monographPageSlug: 'paracetamol',
     });
-    renderHeader('/wiki/paracetamol/postmortem');
+    renderHeader('/wiki/paracetamol');
 
-    const tabs = screen.getByTestId('monograph-tab-nav');
     expect(
-      within(tabs)
-        .getByRole('link', { name: 'parameterGroups.pharmacokinetics' })
-        .getAttribute('href'),
-    ).toBe('/wiki/paracetamol/pharmacokinetics');
-    expect(
-      within(tabs).getByRole('link', { current: 'page' }).textContent,
-    ).toBe('parameterGroups.postmortem');
-    expect(screen.queryByTestId('header-active-drug')).toBeNull();
+      screen.getByTestId('header-active-drug').getAttribute('href'),
+    ).toBe('/wiki/paracetamol');
   });
 
-  it('shows no tab menu on the preview of a drug without a monograph', () => {
-    useDrugStore.setState({
-      activeDrug: {
-        id: '1',
-        names: { nb: 'paracetamol' },
-        _dbId: 7,
-      } as never,
-    });
-    renderHeader('/wiki/drug/7');
-
-    expect(screen.getByTestId('header-active-drug')).toBeTruthy();
-    expect(screen.queryByTestId('monograph-tab-nav')).toBeNull();
-  });
-
-  it('does not show a previous drug\'s tabs while the numeric preview loads', () => {
-    useDrugStore.setState({
-      activeDrug: {
-        id: '1',
-        names: { nb: 'paracetamol' },
-        _monographSlug: 'paracetamol',
-        _dbId: 7,
-      } as never,
-    });
-    renderHeader('/wiki/drug/9');
-
-    expect(screen.queryByTestId('monograph-tab-nav')).toBeNull();
-  });
-
-  it('marks the tab in the URL as current on a monograph', () => {
-    useDrugStore.setState({
-      activeDrug: {
-        id: '1',
-        names: { nb: 'paracetamol' },
-        _dbId: 7,
-      } as never,
-    });
-    useDrugStore.setState({ monographPageSlug: 'paracetamol' });
-    renderHeader('/wiki/paracetamol/postmortem');
-
-    const tabs = screen.getByTestId('monograph-tab-nav');
-    const current = within(tabs).getByRole('link', { current: 'page' });
-    expect(current.textContent).toBe('parameterGroups.postmortem');
-    // The slug comes from the URL even when the drug row carries none.
-    expect(
-      within(tabs)
-        .getByRole('link', { name: 'monographTabs.overview' })
-        .getAttribute('href'),
-    ).toBe('/wiki/paracetamol/chemistry');
-  });
-
-  it('does not treat a tab-shaped URL as a monograph unless the page is one', () => {
+  it('links a drug without a page through its numeric route', () => {
     useDrugStore.setState({
       activeDrug: {
         id: '1',
@@ -355,23 +296,11 @@ describe('Header', () => {
       } as never,
       monographPageSlug: null,
     });
-    renderHeader('/wiki/some-topic/postmortem');
+    renderHeader('/references');
 
-    const tabs = screen.getByTestId('monograph-tab-nav');
-    // No link is built from the topic's slug, and no tab is marked current.
     expect(
-      within(tabs)
-        .getAllByRole('link')
-        .some((a) => a.getAttribute('href')?.includes('some-topic')),
-    ).toBe(false);
-    expect(within(tabs).queryByRole('link', { current: 'page' })).toBeNull();
-  });
-
-  it('shows no tab menu on a tab-shaped topic URL without an active drug', () => {
-    useDrugStore.setState({ activeDrug: null, monographPageSlug: null });
-    renderHeader('/wiki/some-topic/postmortem');
-
-    expect(screen.queryByTestId('monograph-tab-nav')).toBeNull();
+      screen.getByTestId('header-active-drug').getAttribute('href'),
+    ).toBe('/wiki/drug/7');
   });
 
   it('keeps the header nav items identical across modules', () => {

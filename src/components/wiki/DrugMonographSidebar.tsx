@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -134,11 +135,19 @@ interface DrugMonographSidebarProps {
   sharedReferences?: OrderedReference[] | null;
   /**
    * Render a single section's contents, without the collapsible box around
-   * it. The monograph page uses this to show the box that matches the active
-   * tab at the top of the article. Omitted, the component renders every
+   * it. Omitted (and without `sections`), the component renders every
    * section as an accordion (the standalone drug-preview pane).
    */
   section?: SidebarSectionId;
+  /**
+   * Render each of these sections in turn, every one of them open, laid out
+   * for the full article width. The drug page uses this to show all of a
+   * drug's parameter boxes on one page. `renderSection` wraps each section's
+   * contents (heading, box, anything the page adds); without it the contents
+   * are rendered bare, one after another.
+   */
+  sections?: readonly SidebarSectionId[];
+  renderSection?: (id: SidebarSectionId, content: ReactNode) => ReactNode;
 }
 
 type DialogKind = 'edit' | 'history' | 'discussion' | 'flag' | 'sources';
@@ -177,7 +186,12 @@ export function DrugMonographSidebar({
   drugCid,
   sharedReferences,
   section,
+  sections,
+  renderSection,
 }: DrugMonographSidebarProps) {
+  // Single-section and whole-page modes both fill the article column, so
+  // they share the wide layout; only the accordion is laid out as a rail.
+  const wide = section != null || sections != null;
   const { t, i18n } = useTranslation();
   const {
     drug,
@@ -389,11 +403,10 @@ export function DrugMonographSidebar({
   }, []);
 
   useEffect(() => {
-    // Only the accordion's own choice is remembered; the monograph's tab
-    // selection is persisted separately by the page.
-    if (section) return;
+    // Only the accordion's own choice is remembered.
+    if (wide) return;
     persist(SIDEBAR_SECTION_STORAGE_KEY, expandedSection);
-  }, [expandedSection, section]);
+  }, [expandedSection, wide]);
 
   useEffect(() => {
     // Skip the self-fetch when the parent supplies the numbering: its ordering
@@ -1004,7 +1017,7 @@ export function DrugMonographSidebar({
         </div>
         <ul
           className={
-            section ? `${TAB_COLUMNS} gap-y-1 text-xs` : 'space-y-1 text-xs'
+            wide ? `${TAB_COLUMNS} gap-y-1 text-xs` : 'space-y-1 text-xs'
           }
         >
           {methodLimits.map((method) => (
@@ -1206,7 +1219,7 @@ export function DrugMonographSidebar({
         {metabolism?.routes.length ||
         metabolism?.metabolites.length ||
         metabolism?.precursors.length ? (
-        <div className={section ? `${TAB_COLUMNS} gap-y-3` : 'space-y-3'}>
+        <div className={wide ? `${TAB_COLUMNS} gap-y-3` : 'space-y-3'}>
           {metabolism?.routes.length ? (
             <div>
               <h4 className="mb-1 font-medium">{t('sidebar.metabolismRoutes')}</h4>
@@ -1468,7 +1481,7 @@ export function DrugMonographSidebar({
                 <dd>
                   <ul
                     className={
-                      section
+                      wide
                         ? `${TAB_COLUMNS} gap-y-1.5 text-xs`
                         : 'space-y-1.5 text-xs'
                     }
@@ -1515,9 +1528,10 @@ export function DrugMonographSidebar({
     }
     if (!groupsToRender.includes(id)) return null;
     const groupId = id;
-    // In tab mode the section fills the article column, so the postmortem
-    // cohort table gets its full layout instead of the rail's compact one.
-    const compactTables = !section;
+    // In the wide layout the section fills the article column, so the
+    // postmortem cohort table gets its full layout instead of the rail's
+    // compact one.
+    const compactTables = !wide;
     // Model-structure axes (CV-1b) live in the pharmacokinetics group but are
     // categorical, cited declarations — not numeric rows. They render in
     // their own sub-section below, so keep them out of the numeric row loop.
@@ -1531,7 +1545,7 @@ export function DrugMonographSidebar({
         {params.length > 0 || groupId === 'postmortem' ? (
           <dl
             className={
-              section ? `${TAB_COLUMNS} gap-y-2 text-sm` : 'space-y-2 text-sm'
+              wide ? `${TAB_COLUMNS} gap-y-2 text-sm` : 'space-y-2 text-sm'
             }
           >
             {params.map((pid) => renderParameterRow(pid))}
@@ -1580,7 +1594,7 @@ export function DrugMonographSidebar({
             />
           </div>
         ) : null}
-        {section === 'pharmacokinetics' ? renderSimulatorLink() : null}
+        {wide && groupId === 'pharmacokinetics' ? renderSimulatorLink() : null}
       </>
     );
   }
@@ -1670,18 +1684,38 @@ export function DrugMonographSidebar({
     );
   }
 
+  function renderAllSections(ids: readonly SidebarSectionId[]) {
+    return ids.map((id) => {
+      const content = renderSingleSection(id);
+      return (
+        <Fragment key={id}>
+          {renderSection ? renderSection(id, content) : content}
+        </Fragment>
+      );
+    });
+  }
+
   return (
     <DrugUnitScope isEthanol={isEthanol}>
     <div
-      // In tab mode there is no section box around the content, so the root
-      // is the hover group that reveals the section-level actions (edit
-      // metabolism / mechanisms, flag for agent).
+      // In single-section mode there is no section box around the content,
+      // so the root is the hover group that reveals the section-level actions
+      // (edit metabolism / mechanisms, flag for agent). In whole-page mode
+      // each section's own wrapper is that group.
       className={section ? 'group/section space-y-2' : 'space-y-2'}
       data-testid={
-        section ? `drug-monograph-section-${section}` : 'drug-monograph-sidebar'
+        section
+          ? `drug-monograph-section-${section}`
+          : sections
+            ? 'drug-monograph-sections'
+            : 'drug-monograph-sidebar'
       }
     >
-      {section ? renderSingleSection(section) : renderAccordion()}
+      {section
+        ? renderSingleSection(section)
+        : sections
+          ? renderAllSections(sections)
+          : renderAccordion()}
 
       {/* Dialogs */}
       {showMetabolismEditor && canEditMetabolism && (

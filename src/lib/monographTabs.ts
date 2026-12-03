@@ -4,13 +4,12 @@ import {
   isDrugParameterId,
   type ParameterGroupId,
 } from './drugParameters';
-import { loadJSON, persist } from './storage';
 import { isDrugBlockId, type DrugBlockId } from './drugBlocks';
 
 /**
- * Sub-pages of a drug monograph. Each tab shows one former parameter box at
- * the top of the monograph, followed by the prose sections that belong to the
- * same topic. The order here is the order in the header sub-menu.
+ * The parameter boxes of a drug page, in the order the page shows them. Each
+ * id names one box (once a tab of its own, hence the name) and the prose
+ * sections that belong to the same topic, which follow that box.
  */
 export const MONOGRAPH_TAB_IDS = [
   'chemistry',
@@ -169,21 +168,4 @@ export function tabForFact(html: string, factId: string): MonographTabId | null 
   }
   unsectioned += html.slice(last);
   return unsectioned.includes(marker) ? DEFAULT_MONOGRAPH_TAB : null;
-}
-
-const LAST_TAB_STORAGE_KEY = 'kinetix.monograph.lastTab';
-
-/** The tab the reader was last on, so switching drug keeps the same topic. */
-export function loadLastMonographTab(): MonographTabId {
-  const stored = loadJSON<unknown>(LAST_TAB_STORAGE_KEY, DEFAULT_MONOGRAPH_TAB);
-  return isMonographTabId(stored) ? stored : DEFAULT_MONOGRAPH_TAB;
-}
-
-export function saveLastMonographTab(tab: MonographTabId): void {
-  persist(LAST_TAB_STORAGE_KEY, tab);
-}
-
-/** Route to a tab of a drug's monograph. */
-export function monographTabPath(slug: string, tab: MonographTabId): string {
-  return `/wiki/${encodeURIComponent(slug)}/${tab}`;
 }

@@ -62,8 +62,8 @@ test("M00 discovery and keyboard search keep anonymous routes public", async ({
   await expect(hit).toBeVisible();
   await captureAudit(page, testInfo, "unified-search-keyboard-workaround");
   await activate(page, hit);
-  await expect(page).toHaveURL(/\/wiki\/mobile-a\/chemistry$/);
-  await expect(page.getByTestId("monograph-tab-nav")).toBeVisible();
+  await expect(page).toHaveURL(/\/wiki\/mobile-a$/);
+  await expect(page.getByTestId("drug-page-box-chemistry")).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByPlaceholder(/Filter drugs/)).toHaveValue(
@@ -71,30 +71,29 @@ test("M00 discovery and keyboard search keep anonymous routes public", async ({
   );
 });
 
-test("M00 monograph deep links and all eight canonical sections", async ({
+test("M00 drug page deep links and all eight canonical boxes on one page", async ({
   page,
 }, testInfo) => {
   test.setTimeout(90_000);
-  await page.goto("/wiki/mobile-a/chemistry");
-  const tabs = page.getByTestId("monograph-tab-nav");
-  await expect(tabs.getByRole("link")).toHaveCount(8);
+  await page.goto("/wiki/mobile-a");
+  const boxes = page.locator('[data-testid^="drug-page-box-"]');
+  await expect(boxes).toHaveCount(8);
+  await expect(page.getByTestId("monograph-tab-nav")).toHaveCount(0);
   await captureAudit(page, testInfo, "monograph-default-rail");
   // Explicit user recovery, recorded separately from default-route usability.
   await page
     .getByRole("button", { name: "Collapse drug table", exact: true })
     .click();
+  // The former tab URLs still work: each lands on its box on the one page.
   for (const tab of TABS) {
-    const link = tabs.locator(`a[href="/wiki/mobile-a/${tab}"]`);
-    await activate(page, link);
-    await expect(page).toHaveURL(new RegExp(`/wiki/mobile-a/${tab}$`));
-    await expect(link).toHaveAttribute("aria-current", "page");
+    await page.goto(`/wiki/mobile-a/${tab}`);
+    await expect(page).toHaveURL(new RegExp(`/wiki/mobile-a#${tab}$`));
+    await expect(page.getByTestId(`drug-page-box-${tab}`)).toBeInViewport();
   }
   await page.goto("/wiki/mobile-a?param=halfLife");
-  await expect(page).toHaveURL(
-    /\/wiki\/mobile-a\/pharmacokinetics\?param=halfLife$/,
-  );
+  await expect(page).toHaveURL(/\/wiki\/mobile-a\?param=halfLife$/);
   await page.reload();
-  await expect(page).toHaveURL(/pharmacokinetics\?param=halfLife$/);
+  await expect(page).toHaveURL(/\/wiki\/mobile-a\?param=halfLife$/);
   await expect(
     page.getByTestId("parameter-value-sources-halfLife"),
   ).toBeAttached();
@@ -104,7 +103,7 @@ test("M00 monograph deep links and all eight canonical sections", async ({
   await expect(page.getByRole("dialog")).toContainText("2");
   await captureAudit(page, testInfo, "parameter-sources");
   await page.goto("/wiki/mobile-a?fact=mobile-pk");
-  await expect(page).toHaveURL(/\/pharmacokinetics\?fact=mobile-pk$/);
+  await expect(page).toHaveURL(/\/wiki\/mobile-a\?fact=mobile-pk$/);
   await expect(
     page.locator('.monograph-fact[data-fact-id="mobile-pk"]'),
   ).toBeVisible();
@@ -113,8 +112,8 @@ test("M00 monograph deep links and all eight canonical sections", async ({
 test("M00 converter decimal comma and basket on a short viewport", async ({
   page,
 }, testInfo) => {
-  await page.goto("/wiki/mobile-a/chemistry");
-  await expect(page.getByTestId("monograph-tab-nav")).toBeVisible();
+  await page.goto("/wiki/mobile-a");
+  await expect(page.getByTestId("drug-page-box-chemistry")).toBeVisible();
   await page
     .getByRole("button", { name: "Collapse drug table", exact: true })
     .click();
@@ -183,8 +182,8 @@ test("M00 known gap: desktop rail crowds the mobile monograph", async ({
     type: "known-mobile-gap",
     description: "M01: compact shell must not reserve desktop rail",
   });
-  await page.goto("/wiki/mobile-a/chemistry");
-  await expect(page.getByTestId("monograph-tab-nav")).toBeVisible();
+  await page.goto("/wiki/mobile-a");
+  await expect(page.getByTestId("drug-page-box-chemistry")).toBeVisible();
   const width = await page
     .locator("aside + div")
     .evaluate((el) => el.clientWidth);
@@ -195,8 +194,8 @@ test("M00 known gap: desktop rail crowds the mobile monograph", async ({
 test("M00 Norwegian monograph at 200 percent text scale", async ({
   page,
 }, testInfo) => {
-  await page.goto("/wiki/mobile-a/pharmacokinetics");
-  await expect(page.getByTestId("monograph-tab-nav")).toBeVisible();
+  await page.goto("/wiki/mobile-a#pharmacokinetics");
+  await expect(page.getByTestId("drug-page-box-pharmacokinetics")).toBeVisible();
   await activate(page, page.getByRole("button", { name: "NO", exact: true }));
   await expect(
     page.getByRole("button", { name: "EN", exact: true }),
