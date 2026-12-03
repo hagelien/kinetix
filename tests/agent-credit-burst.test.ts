@@ -101,6 +101,13 @@ describe("agent-credit-burst.sh", () => {
     expect(calls[0]).toContain("--allowedTools Bash Read WebSearch WebFetch");
   });
 
+  // T2 hands each target to one subagent (agents/drug-db-escalation.md §0a),
+  // so the reviewer may use the Agent tool and nothing else beyond the four.
+  it("lets the reviewer start subagents", () => {
+    const { calls } = run("ok", 5);
+    expect(calls[0]).toContain("--allowedTools Bash Read WebSearch WebFetch Agent --disallowedTools");
+  });
+
   it("counts a cycle that died without reporting its cost as its full cap", () => {
     const { calls, summary, stdout } = run("crash", 20);
     expect(calls).toHaveLength(2);

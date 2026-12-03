@@ -39,6 +39,12 @@ Go to <https://claude.ai/settings/environments> → **New environment** (call it
 | `KINETIX_BASE_URL`      | e.g. `https://kinetix.app`                       |
 | `KINETIX_AGENT_DRY_RUN` | `1` for the first run, then remove or set to `0` |
 
+Optional, for a T2 or T3 Routine only: `KINETIX_REVIEW_SUBAGENTS=1` makes the
+run hand each target (T2) or case (T3) to its own subagent instead of judging
+them all in one context (`agents/drug-db-escalation.md` §0a). Set it first on a
+shadow Routine; switch a live Routine only once that mode has passed the
+replay comparison. Leave it unset everywhere else.
+
 Values are encrypted at rest, but the runner injects them as normal environment variables visible to Bash. Keep the Routine environment intentionally narrow: do **not** add `DATABASE_URL`, `JWT_SECRET`, `ANTHROPIC_API_KEY`, or other production secrets. The helpers (`scripts/kinetix-api.sh`, `scripts/kinetix-log-verification.ts`) need only `KINETIX_TOKEN` and `KINETIX_BASE_URL`; `dotenv/config` in the TS scripts is a no-op on the remote runner (no `.env` file is present) and is only active for local smoke tests.
 
 Do **not** put `ANTHROPIC_API_KEY` in this environment. The Routine's compute is billed against your Anthropic account automatically; the runner handles model auth itself.
@@ -191,8 +197,9 @@ write path are live. T4 is a human workflow, not a Routine.
   `/api/disputes` endpoint remains unsafe for this purpose because it includes
   the argument and would anchor the blind verifier.
 - **T3 — rare non-blind adjudication.** Two independent flagship-class
-  adjudicator identities, preferably from different model families (current
-  prior: Fable-class + Astra-class), at `xhigh`/`max` where supported. T3 sees
+  adjudicator identities on two different Claude models (Fable 5.2 and
+  Opus 5.5; all review agents run on Claude since 2026-12-03), at
+  `xhigh`/`max` where supported. T3 sees
   the lower-tier disagreement **only after T2 has recorded its blind verdict**.
   Both panelists get the same complete case file but not each other's result.
   T3 remains `agents.model_tier = 'flagship'`; adjudication authority must be a
