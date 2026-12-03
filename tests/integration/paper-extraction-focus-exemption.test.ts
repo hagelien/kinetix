@@ -105,7 +105,9 @@ async function seedAuthor(): Promise<number> {
 
 async function seedPage(
   authorId: number,
-  pageType: "drug_monograph" | "topic" = "drug_monograph",
+  // Facts go on standalone pages: a drug page carries parameters only and
+  // refuses them before any claim is checked.
+  pageType: "drug_monograph" | "topic" = "topic",
   drugCid: number | null = null,
 ): Promise<number> {
   const [row] = await db
@@ -363,11 +365,10 @@ describe("POST /api/pending-edits — claim re-checked with the insert", () => {
   // The claim is lost after the route's up-front check passes but before the
   // insert. Checked only up front, the fact would land under a claim the run
   // no longer holds — exempt from the focus gate, after an editor's cancel.
-  // The route inserts under one of two locks, so both are exercised: a
-  // monograph bound to a drug takes the per-drug lock, a topic page the
-  // page's row lock.
+  // A fact now always lands on a standalone page, which the route inserts
+  // under the page's row lock. (Drug pages, inserted under the per-drug lock,
+  // take no facts any more.)
   const shapes = [
-    { label: "drug-locked monograph", pageType: "drug_monograph", drug: true },
     { label: "page-locked topic page", pageType: "topic", drug: false },
   ] as const;
   for (const shape of shapes) {

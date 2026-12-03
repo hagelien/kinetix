@@ -42,6 +42,7 @@ import { resolveOwningDrugIdForMonograph } from '../_lib/monograph-helpers.js';
 import {
   DRUG_PAGE_TEXT_RETIRED,
   DRUG_PAGE_TEXT_RETIRED_MESSAGE,
+  contentForNewPage,
 } from '../_lib/drug-page-text.js';
 
 /**
@@ -678,6 +679,9 @@ async function handleCreate(
   }
 
   const data = result.data;
+  // Drug pages carry parameters only: a new one is created empty whatever
+  // text the request carried, on the queued and the direct path alike.
+  data.content = contentForNewPage(data.pageType, data.content);
 
   // ─── Cross-field validation for monograph creation ──────────────────────
   if (data.pageType === 'drug_monograph') {
