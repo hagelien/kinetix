@@ -34,7 +34,8 @@ Interpret the first argument as one of:
 - `auto` or no argument — every suitable parameter observation and wiki fact across all drugs and pages the conversation supports.
 - `parameters` — only `parameter_observation` items.
 - `wiki` — only `wiki_fact` and `topic_page_proposal` items.
-- `monograph` — only `wiki_fact` items targeting drug monographs.
+
+Drug pages carry parameters only. Kinetix no longer shows or accepts text on a drug page, so a `wiki_fact` aimed at one is blocked on import (`drug_page_text_retired`). Text belongs on a standalone topic page; a number about a drug belongs in a `parameter_observation`, or in `blockedCandidates` when it cannot be one.
 
 The validator enforces this: an item outside the declared mode is a hard error.
 
@@ -45,13 +46,13 @@ An unknown argument is a natural-language scope restriction, not something to ig
 1. Do not use the conversation, model memory, search snippets, or an abstract as the evidence for a committed quantitative value.
 2. Independently resolve and read the relevant primary source in full before any item cites it.
 3. Never invent a PMID, DOI, drug ID, parameter ID, page ID, section ID, fact ID, unit, or PubChem CID. Every identifier is either resolved or the claim is a `blockedCandidate`.
-4. A claim you cannot verify to this standard is not dropped and not softened into a verified fact. If it is a wiki fact on a page you can name, emit it as a normal `wiki_fact` citing the source you found with `readInFull: false` — Kinetix will queue it for a human reviewer instead of publishing it. Anything else goes in `blockedCandidates` with the exact blocker.
+4. A claim you cannot verify to this standard is not dropped and not softened into a verified fact. If it is a wiki fact on a topic page you can name, emit it as a normal `wiki_fact` citing the source you found with `readInFull: false` — Kinetix will queue it for a human reviewer instead of publishing it. Anything else goes in `blockedCandidates` with the exact blocker.
 5. Every parameter carries at least two independent sources — one `parameter_observation` per source. A parameter only one source supports is a `blockedCandidate`, not an item.
 6. Preserve incompatible contexts separately. Never average two study arms into one range.
 7. Exclude names, dates of birth, case numbers, exact incident and sampling dates, addresses, and analytical results from an individual case. Never include the raw conversation.
-8. One invocation may cover several drugs, parameters, monographs, and pages. Do not collapse distinct targets for convenience.
+8. One invocation may cover several drugs, parameters, and pages. Do not collapse distinct targets for convenience.
 9. Emit exactly one JSON object, in one fenced block, with nothing but contract fields inside it.
-10. Every string a Kinetix reader will see is Norwegian bokmål. Kinetix's interface and monographs are Norwegian and the bundle is imported verbatim, so an English string stays English on the page.
+10. Every string a Kinetix reader will see is Norwegian bokmål. Kinetix's interface and pages are Norwegian and the bundle is imported verbatim, so an English string stays English on the page.
 
 ## Content language
 
@@ -67,7 +68,7 @@ Unchanged: parameter ids, unit strings, matrices, scenarios, qualifiers, `deriva
 
 Read both before authoring:
 
-- `reference/vocabularies.md` — the closed lists: parameter ids, units, bounds, matrices, scenarios, qualifiers, derivation kinds, monograph section ids, source types. Generated from the live registry. An identifier not on these lists does not exist.
+- `reference/vocabularies.md` — the closed lists: parameter ids, units, bounds, matrices, scenarios, qualifiers, derivation kinds, source types. Generated from the live registry. An identifier not on these lists does not exist.
 - `reference/example-bundle.json` — a complete, valid bundle. Copy its shape exactly.
 
 ## Workflow
@@ -80,7 +81,7 @@ Read the conversation and the mode. Identify only scientifically reusable conten
 - metabolism, pharmacodynamic, analytical, clinical, toxicological, or forensic facts that generalize;
 - corrections or extensions to existing Kinetix content.
 
-Separate case-specific reasoning from generalizable knowledge. A statement about one death or one patient is not a monograph fact. The reasoning that led you to a conclusion about a case is almost never itself a fact — it is the thing `blockedCandidates` exists for.
+Separate case-specific reasoning from generalizable knowledge. A statement about one death or one patient is not a wiki fact. The reasoning that led you to a conclusion about a case is almost never itself a fact — it is the thing `blockedCandidates` exists for.
 
 ### 2. De-identify and atomize
 
@@ -107,7 +108,7 @@ For every retained claim:
 
 If full text is unavailable: set `readInFull: false` and `pdfRequestNeeded: true`. What happens to the claims resting on it depends on what they are:
 
-- a **wiki fact** on a page you can name may still cite it. Emit the item as normal; Kinetix reads the unread source as the marker that this claim was never verified and routes it to the review queue, where a human reads the paper and decides. Nothing is published on your word.
+- a **wiki fact** on a topic page you can name may still cite it. Emit the item as normal; Kinetix reads the unread source as the marker that this claim was never verified and routes it to the review queue, where a human reads the paper and decides. Nothing is published on your word.
 - a **parameter observation** or a **topic page proposal** may not. The validator rejects those outright — a parameter is written straight into a recomputed aggregate, and a new page is too much unverified content to hand a reviewer as one decision. Move them to `blockedCandidates`.
 
 Never set `readInFull: true` to get a claim through. The flag is the whole difference between a fact that publishes and one a human checks first, and a false attestation publishes something nobody read.
@@ -162,15 +163,14 @@ One atomic, independently contestable statement per item, in Norwegian bokmål.
 - `replace` — corrects or materially improves one existing fact. Requires that fact's exact `factId`.
 - `remove` — only when the existing fact is demonstrably wrong or obsolete. Requires the exact `factId`, carries no statement, and the `editSummary` must say why it is wrong.
 
-For a drug monograph use the exact section id from `reference/vocabularies.md`, never a translated title. Every drug already has a monograph — never propose a page for a drug that exists.
+Wiki facts go on standalone topic pages only. A drug's own page carries parameters only and refuses text, so never aim a fact at it, and never propose a page for a drug: every drug already has one.
 
-Keep numeric canonical parameters in parameter items rather than restating them as prose.
+Keep numeric canonical parameters in parameter items rather than restating them as prose. A number that cannot be a parameter observation (a point estimate where the parameter needs a range, a single source) goes in `blockedCandidates`; it does not become prose on the drug's page.
 
 You will usually not have a `pageId`, `factId`, or `observedRevisionId`, because you cannot query Kinetix. That is decisive:
 
-- an `add` to a drug monograph is authorable — identify the drug by name and PubChem CID and give the section id;
+- a topic fact needs a `pageId` or `pageSlug`, and a section id, that the user supplied. Otherwise: blocked;
 - a `replace` or `remove` is **not** authorable without the real `factId`. If the user has not supplied one, it is a `blockedCandidate` reading "requires factId from the live page".
-- a topic fact needs a `pageId` or `pageSlug` the user supplied. Otherwise: blocked.
 
 ### 7. New topic pages
 
@@ -199,7 +199,7 @@ Strict envelope: any key not listed here is a hard error. This is deliberate —
 {
   "schemaVersion": "kinetix-conversation-ingestion-v1",  // exact literal
   "idempotencyKey": "conv-<topic>-<nn>",                 // stable for this invocation
-  "mode": "auto | parameters | wiki | monograph",
+  "mode": "auto | parameters | wiki",
   "conversationDigest": "<64 hex chars>",                // opaque; never the chat
   "createdAt": "2026-08-06T09:12:00Z",                   // ISO 8601
   "sources": [ /* see below */ ],
@@ -385,10 +385,9 @@ never prose.
 {
   "type": "wiki_fact",
   "target": {
-    "pageType": "monograph | topic",
-    "drug": { "drugName": "Morphine", "pubchemCid": 5288826 },  // monograph
-    "pageId": 42, "pageSlug": "…",                              // topic
-    "sectionId": "forensic",
+    "pageType": "topic",                  // a drug page refuses text
+    "pageId": 42, "pageSlug": "…",        // one of the two, as the user gave it
+    "sectionId": "…",                     // as the user gave it
     "observedRevisionId": 118                                    // for replace/remove
   },
   "operation": "add | replace | remove",
