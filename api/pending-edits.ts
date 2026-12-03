@@ -55,6 +55,11 @@ import {
 } from './_lib/parameterApplicabilityStore.js';
 import { resolveOwningDrugIdForMonograph } from './_lib/monograph-helpers.js';
 import {
+  DRUG_PAGE_TEXT_RETIRED,
+  DRUG_PAGE_TEXT_RETIRED_MESSAGE,
+  editAddsDrugPageText,
+} from './_lib/drug-page-text.js';
+import {
   ParameterApplyError,
   readParameterValue,
 } from './_lib/drugs-helpers.js';
@@ -2289,6 +2294,17 @@ async function handleCreate(
     return;
   }
 
+  // Drug pages carry parameters only, for everyone: no new text on them.
+  if (
+    await editAddsDrugPageText(
+      parsed.data.editType,
+      parsed.data.targetId ?? null,
+    )
+  ) {
+    error(res, 422, DRUG_PAGE_TEXT_RETIRED_MESSAGE, DRUG_PAGE_TEXT_RETIRED);
+    return;
+  }
+
   // ─── Admin agent-focus gate on agent-authored wiki content ────────────
   // The focus config an admin sets in the admin panel is the answer to "what
   // should the scheduled agents work on this cycle". Until this gate it only
@@ -3198,6 +3214,18 @@ async function handlePatch(
       return;
     }
 
+    // A draft of drug-page text can no longer be revised or resubmitted; it
+    // can still be withdrawn (the own-cancel path is not in this branch).
+    if (await editAddsDrugPageText(edit.editType, edit.targetId ?? null)) {
+      error(
+        res,
+        422,
+        `${DRUG_PAGE_TEXT_RETIRED_MESSAGE} You may still withdraw this draft by setting status="rejected".`,
+        DRUG_PAGE_TEXT_RETIRED,
+      );
+      return;
+    }
+
     // Same for the agent focus gate on the POST: without it here, an agent
     // whose wiki_fact predates the admin's focus change could keep revising
     // and resubmitting it — replacing the statement and references outright —
@@ -4025,6 +4053,21 @@ async function handlePatch(
       `Whole-page ${edit.editType} edits can only be approved by an admin; ` +
         `you may still reject the draft.`,
       'wiki_admin_only_whole_page',
+    );
+    return;
+  }
+
+  // Approving would publish text the drug page no longer shows. Reject it
+  // instead; the remaining drafts are cleared with the rest of the text later.
+  if (
+    requestedStatus === 'approved' &&
+    (await editAddsDrugPageText(edit.editType, edit.targetId ?? null))
+  ) {
+    error(
+      res,
+      422,
+      `${DRUG_PAGE_TEXT_RETIRED_MESSAGE} You may still reject the draft.`,
+      DRUG_PAGE_TEXT_RETIRED,
     );
     return;
   }

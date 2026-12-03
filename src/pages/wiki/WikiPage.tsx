@@ -32,19 +32,14 @@ import {
   drugRowToComponent,
   type DrugRow,
 } from '@/lib/drugApi';
-import {
-  fetchDrugIndicators,
-  fetchWikiPageIndicators,
-} from '@/lib/drugIndicatorsApi';
+import { fetchWikiPageIndicators } from '@/lib/drugIndicatorsApi';
 import { capitalizeGenericDrugName, resolveDrugName } from '@/lib/drugNames';
 import { useDrugStore } from '@/stores/drugStore';
 import type { UserBadgeData } from '@/components/ui/UserBadge';
 import {
   MONOGRAPH_TAB_IDS,
-  filterMonographHtmlForTab,
   isMonographTabId,
   monographTabLabelKey,
-  tabForFact,
   tabForParameter,
 } from '@/lib/monographTabs';
 import { DrugUnitScope } from '@/components/ui/DrugUnitScope';
@@ -188,7 +183,7 @@ export function WikiPage() {
   }, [page, slug, tabParam, navigate, location.search, location.hash]);
 
   // Which box to bring into view: the one the hash names, else the one that
-  // shows a deep-linked parameter (`?param=`) or fact (`?fact=`). The boxes
+  // shows a deep-linked parameter (`?param=`). The boxes
   // render only once the drug's parameters have loaded, so the box scrolls
   // itself into view when it mounts (see `scrollBoxIntoView`); this effect
   // covers the case where it is already on screen.
@@ -200,11 +195,11 @@ export function WikiPage() {
     if (tabParam !== undefined) return;
     const fromHash = location.hash.slice(1);
     const linkedParam = searchParams.get('param');
-    const linkedFact = searchParams.get('fact');
     const target = isMonographTabId(fromHash)
       ? fromHash
-      : ((linkedParam ? tabForParameter(linkedParam) : null) ??
-        (linkedFact ? tabForFact(page.contentHtml ?? '', linkedFact) : null));
+      : linkedParam
+        ? tabForParameter(linkedParam)
+        : null;
     if (!target) return;
     const box = document.getElementById(target);
     if (box) {
@@ -220,8 +215,13 @@ export function WikiPage() {
     el.scrollIntoView?.({ block: 'start' });
   };
 
+  // A drug page carries no text, so none of its stored prose footnotes count
+  // towards its reference list; only the parameters' own citations do.
   const footnoteRefIds = useMemo(
-    () => (page ? extractFootnoteIds(page.content) : []),
+    () =>
+      page && page.pageType !== 'drug_monograph'
+        ? extractFootnoteIds(page.content)
+        : [],
     [page],
   );
   const drugIdOrCid =
@@ -312,26 +312,6 @@ export function WikiPage() {
     setActiveDrug(drugComponent);
   }, [matchedDrug, drugComponent, setActiveDrug]);
 
-  // A `?fact=` link (a comment notification or dispute) opens that fact's
-  // discussion once the drug row that hosts the thread has loaded. Each link
-  // is applied once, so closing the panel is not undone by a re-render.
-  const linkedFactId = searchParams.get('fact');
-  const linkedCommentParam = searchParams.get('comment');
-  const openedLinkedFact = useRef<string | null>(null);
-  useEffect(() => {
-    const linkKey = `${linkedFactId}:${linkedCommentParam ?? ''}`;
-    if (!linkedFactId || !drug || openedLinkedFact.current === linkKey) {
-      return;
-    }
-    openedLinkedFact.current = linkKey;
-    const comment = Number(linkedCommentParam);
-    setFactDiscussion({
-      factId: linkedFactId,
-      focusCommentId:
-        Number.isInteger(comment) && comment > 0 ? comment : undefined,
-    });
-  }, [linkedFactId, linkedCommentParam, drug]);
-
   // Tell the header which monograph is on screen, so it only draws the tab
   // menu for a page that really is one.
   const setMonographPageSlug = useDrugStore((s) => s.setMonographPageSlug);
@@ -340,22 +320,6 @@ export function WikiPage() {
     setMonographPageSlug(monographSlug);
     return () => setMonographPageSlug(null);
   }, [monographSlug, setMonographPageSlug]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setDiscussionCounts({});
-    if (!drug) return;
-    fetchDrugIndicators(drug.id)
-      .then((data) => {
-        if (!cancelled) setDiscussionCounts(data.comments);
-      })
-      .catch(() => {
-        if (!cancelled) setDiscussionCounts({});
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [drug]);
 
   // Topic (non-monograph) pages have no drug, so their fact-comment counts
   // come keyed by wiki page id. Mirrors the monograph branch above so
@@ -510,15 +474,10 @@ export function WikiPage() {
     </div>
   ) : null;
 
-  const onFactDiscussionClick =
-    // Monographs need the resolved drug row to host the thread; topic pages
-    // host fact threads on the page itself, so the affordance is available
-    // as soon as the page loads.
-    isMonograph
-      ? drug
-        ? (factId: string) => setFactDiscussion({ factId })
-        : undefined
-      : (factId: string) => setFactDiscussion({ factId });
+  // Only standalone pages render prose, and they host fact threads on the
+  // page itself, so the affordance is available as soon as the page loads.
+  const onFactDiscussionClick = (factId: string) =>
+    setFactDiscussion({ factId });
 
   const renderBody = (contentHtml: string) => (
     <div className="prose prose-sm max-w-none">
@@ -561,9 +520,9 @@ export function WikiPage() {
     ) : null;
 
   const factDiscussionPanel =
-    factDiscussion && (drug || !isMonograph) ? (
+    factDiscussion && !isMonograph ? (
       <FactDiscussionPanel
-        host={drug ? { drugId: drug.id } : { wikiPageId: page.id }}
+        host={{ wikiPageId: page.id }}
         factId={factDiscussion.factId}
         focusCommentId={factDiscussion.focusCommentId}
         verification={factLevels[factDiscussion.factId]}
@@ -625,11 +584,10 @@ export function WikiPage() {
 
   // A drug page shows all of its parameter boxes on one page, in the order
   // of the former tabs, so a reader never has to pick a topic from a menu.
-  // The drug's identity block (names, aliases, seed prompt, Edit) heads the
-  // page; the analytical methods that cover the drug sit in the analytics &
-  // detection box. Any prose that belongs to a box's topic follows that box.
-  const html = page.contentHtml ?? '';
-
+  // It carries parameters only: any text stored on the page is no longer
+  // shown or editable here (standalone wiki pages keep theirs). The drug's
+  // identity block heads the page; the analytical methods that cover the
+  // drug sit in the analytics & detection box.
   return (
     <DrugUnitScope isEthanol={isEthanolDrug(matchedDrug)}>
     <div>
@@ -644,20 +602,10 @@ export function WikiPage() {
               {displayTitle}
             </h1>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 text-sm">
-              {lastEdited}
               <DrugSeedPromptButton drugName={seedPromptDrugName} />
-              {canEdit && (
-                <Link
-                  to={`/wiki/${page.slug}/edit`}
-                  className="bg-muted hover:bg-muted/80 px-3 py-1.5 rounded-md"
-                >
-                  {t('wiki.edit')}
-                </Link>
-              )}
             </div>
           </div>
           {page.drugCid && <DrugMetadataHeader drugCid={page.drugCid} />}
-          {pendingEditNotice}
         </div>
 
         {page.drugCid ? (
@@ -670,39 +618,32 @@ export function WikiPage() {
             sections={MONOGRAPH_TAB_IDS}
             renderSection={(tab, content) => {
               if (!isMonographTabId(tab)) return content;
-              const tabHtml = filterMonographHtmlForTab(html, tab);
               const headingId = `${tab}-heading`;
               return (
-                <>
-                  <section
-                    id={tab}
-                    ref={scrollBoxIntoView(tab)}
-                    aria-labelledby={headingId}
-                    data-testid={`drug-page-box-${tab}`}
-                    className="group/section mb-6 scroll-mt-4 rounded-lg border border-border bg-card p-4"
-                  >
-                    <h2 id={headingId} className="mb-3 text-lg font-semibold">
-                      {t(monographTabLabelKey(tab))}
-                    </h2>
-                    {tab === 'analytics_detection' && (
-                      <DrugAnalyticalMethods drug={drugComponent} />
-                    )}
-                    {content}
-                  </section>
-                  {tabHtml ? <div className="mb-8">{renderBody(tabHtml)}</div> : null}
-                </>
+                <section
+                  id={tab}
+                  ref={scrollBoxIntoView(tab)}
+                  aria-labelledby={headingId}
+                  data-testid={`drug-page-box-${tab}`}
+                  className="group/section mb-6 scroll-mt-4 rounded-lg border border-border bg-card p-4"
+                >
+                  <h2 id={headingId} className="mb-3 text-lg font-semibold">
+                    {t(monographTabLabelKey(tab))}
+                  </h2>
+                  {tab === 'analytics_detection' && (
+                    <DrugAnalyticalMethods drug={drugComponent} />
+                  )}
+                  {content}
+                </section>
               );
             }}
           />
-        ) : html ? (
-          renderBody(html)
         ) : null}
 
         <DrugReferencesList orderedRefs={orderedRefs} />
 
         {childrenList}
       </article>
-      {factDiscussionPanel}
     </div>
     </DrugUnitScope>
   );

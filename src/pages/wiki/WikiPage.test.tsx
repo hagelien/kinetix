@@ -188,31 +188,18 @@ describe('WikiPage drug page', () => {
     }
   });
 
-  it("puts each topic's prose right after its box", async () => {
+  it('shows no drug text, even when the page row still holds some', async () => {
     renderAt('/wiki/paracetamol');
 
     await screen.findByTestId('parameter-boxes');
-    const [pkProse, toxProse] = screen.getAllByTestId('prose') as [
-      HTMLElement,
-      HTMLElement,
-    ];
-    expect(pkProse).toHaveTextContent('PK text');
-    expect(pkProse).not.toHaveTextContent('Tox text');
-    expect(toxProse).toHaveTextContent('Tox text');
-    const follows = (box: Element, prose: Element) =>
-      box.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(screen.queryByTestId('prose')).toBeNull();
+    expect(screen.queryByText('PK text')).toBeNull();
+    expect(screen.queryByText('Tox text')).toBeNull();
     expect(
-      follows(screen.getByTestId('drug-page-box-pharmacokinetics'), pkProse),
-    ).toBeTruthy();
-    expect(
-      follows(screen.getByTestId('drug-page-box-metabolism'), pkProse),
-    ).toBeFalsy();
-    expect(
-      follows(
-        screen.getByTestId('drug-page-box-interpretive_concentrations'),
-        toxProse,
-      ),
-    ).toBeTruthy();
+      screen
+        .queryAllByRole('link')
+        .some((link) => link.getAttribute('href')?.endsWith('/edit')),
+    ).toBe(false);
   });
 
   it('sends an old tab URL to that box on the one page', async () => {
@@ -236,23 +223,11 @@ describe('WikiPage drug page', () => {
     );
   });
 
-  it("scrolls a fact-comment link to the box whose topic holds the fact", async () => {
-    renderAt('/wiki/paracetamol?fact=f-tox&comment=8');
-
-    await waitFor(() =>
-      expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
-    );
-    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
-      screen.getByTestId('drug-page-box-interpretive_concentrations'),
-    );
-  });
-
-  it("forwards a fact link's comment id to the fact thread", async () => {
+  it('ignores an old fact-comment link instead of opening a thread', async () => {
     drugApi.resolves = true;
     renderAt('/wiki/paracetamol?fact=f-tox&comment=8');
 
-    expect((await screen.findByTestId('fact-panel')).textContent).toBe(
-      'f-tox:8',
-    );
+    await screen.findByTestId('parameter-boxes');
+    expect(screen.queryByTestId('fact-panel')).toBeNull();
   });
 });

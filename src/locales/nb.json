@@ -2644,6 +2644,8 @@
     "other": "Annet (se kommentar)"
   },
   "wiki": {
+    "drugPageNoText": "Legemiddelsider viser bare parametere. Endre en verdi i boksen den står i på legemiddelsiden.",
+    "backToDrugPage": "Tilbake til legemiddelsiden",
     "title": "Kinetix Wiki",
     "description": "En samarbeidsbasert kunnskapsbase for rettsmedisinsk toksikologi, farmakokinetikk og farmakodynamikk.",
     "loadingPages": "Laster sider...",

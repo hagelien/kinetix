@@ -2644,6 +2644,8 @@
     "other": "Other (see comment)"
   },
   "wiki": {
+    "drugPageNoText": "Drug pages show parameters only. Edit a value in its box on the drug page.",
+    "backToDrugPage": "Back to the drug page",
     "title": "Kinetix Wiki",
     "description": "A collaborative knowledge base for forensic toxicology, pharmacokinetics, and pharmacodynamics.",
     "loadingPages": "Loading pages...",

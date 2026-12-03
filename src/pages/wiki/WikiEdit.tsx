@@ -13,7 +13,6 @@ import { fetchPendingEdits, updatePendingEdit } from '@/lib/pendingEditsApi';
 import { fetchDrugByWikiDrugId } from '@/lib/drugApi';
 import { useCan } from '@/lib/usePermissions';
 import type { TipTapDoc } from '@/lib/monographContent';
-import { isMonographTabId, sectionsForTab } from '@/lib/monographTabs';
 
 interface WikiPageData {
   id: number;
@@ -53,11 +52,6 @@ function WikiEditContent() {
   // delegated page submitter would otherwise land on fact controls backed by
   // an endpoint they don't hold, with no way to edit prose at all.
   const legacy = searchParams.get('legacy') === '1';
-  // Editing from a monograph tab opens only that tab's prose sections.
-  const tabParam = searchParams.get('tab');
-  const monographSectionIds = isMonographTabId(tabParam)
-    ? sectionsForTab(tabParam)
-    : undefined;
   const canSubmitWholePage = useCan('wiki.page.submit');
   const [page, setPage] = useState<WikiPageData | null>(null);
   // Internal drugs.id resolved from page.drugCid. Despite its name,
@@ -152,6 +146,23 @@ function WikiEditContent() {
     );
   }
 
+  // A drug page carries parameters only; its values are edited in their own
+  // boxes on the page, and the server refuses text for it. Old Edit links
+  // and bookmarks land here, so say so instead of opening an editor.
+  if (page.pageType === 'drug_monograph') {
+    return (
+      <div className="py-12 text-center">
+        <p className="mb-2 text-muted-foreground">{t('wiki.drugPageNoText')}</p>
+        <Link
+          to={`/wiki/${encodeURIComponent(page.slug)}`}
+          className="text-primary hover:underline"
+        >
+          {t('wiki.backToDrugPage')}
+        </Link>
+      </div>
+    );
+  }
+
   // Topic-page edits land in the atomic-fact surface for *everyone* with
   // contribution rights, admins included (#310 phase 3 / #349). This is
   // the default editing experience now: prose-only pages would otherwise
@@ -210,11 +221,6 @@ function WikiEditContent() {
       drugCid={resolvedDrugId ?? undefined}
       initialParentId={page.parentId ?? null}
       initialParentTitle={parentTitle}
-      monographSectionIds={
-        monographSectionIds && monographSectionIds.length > 0
-          ? monographSectionIds
-          : undefined
-      }
       onSave={async (title, content, editSummary, options, action) => {
         if (pendingEditId) {
           await updatePendingEdit(Number(pendingEditId), {
