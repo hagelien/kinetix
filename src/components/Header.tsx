@@ -17,27 +17,6 @@ import { useCan, usePermissionOverrides } from '@/lib/usePermissions';
 import { NAV_ITEM_DEFS, type NavItemId } from '@/lib/navItems';
 import { ROLES } from '@/lib/roles';
 import { capitalizeGenericDrugName, resolveDrugName } from '@/lib/drugNames';
-import {
-  MONOGRAPH_TAB_IDS,
-  isMonographTabId,
-  loadLastMonographTab,
-  monographTabLabelKey,
-  monographTabPath,
-  saveLastMonographTab,
-  type MonographTabId,
-} from '@/lib/monographTabs';
-
-const MONOGRAPH_TAB_PATH_RE = /^\/wiki\/([^/]+)\/([^/]+)\/?$/;
-// The numeric drug preview, which is what a drug without a monograph shows.
-const DRUG_PREVIEW_PATH_RE = /^\/wiki\/drug\/\d+\/?$/;
-
-function safeDecode(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
 
 export function Header() {
   const { t, i18n } = useTranslation();
@@ -81,37 +60,20 @@ export function Header() {
   const activeDrug = useDrugStore((s) => s.activeDrug);
   const monographPageSlug = useDrugStore((s) => s.monographPageSlug);
 
-  // The active drug stays in the header on every page, with its monograph's
-  // tabs in the row below, so one click leads back to it. On a monograph tab
-  // the URL is the source of truth for which tab is current and for the
-  // page's slug (a drug row loaded by id may not carry its monograph slug).
-  const tabMatch = MONOGRAPH_TAB_PATH_RE.exec(location.pathname);
-  // A tab-shaped URL is not enough: the wiki route also serves topics and
-  // missing pages there, so the resolved page must be this slug's monograph.
-  const currentTab: MonographTabId | null =
-    tabMatch &&
-    isMonographTabId(tabMatch[2]) &&
-    monographPageSlug === safeDecode(tabMatch[1]!)
-      ? tabMatch[2]
-      : null;
+  // The active drug stays in the header on every page, so one click leads
+  // back to its page. The page that is open names its own slug (a drug row
+  // loaded by id may not carry it); otherwise the active drug's slug is used,
+  // and a drug without one goes through the numeric route, which redirects.
   const monographSlug =
-    (currentTab && tabMatch ? safeDecode(tabMatch[1]!) : null) ??
-    activeDrug?._monographSlug ??
-    null;
+    monographPageSlug ?? activeDrug?._monographSlug ?? null;
   const activeDrugName = activeDrug
     ? capitalizeGenericDrugName(resolveDrugName(activeDrug.names, 'nb'))
     : '';
-  function drugTabHref(tab: MonographTabId): string | null {
-    if (monographSlug) return monographTabPath(monographSlug, tab);
-    // No slug: the numeric drug route redirects to the monograph, which then
-    // opens the remembered tab — saved by the click handler below.
-    return activeDrug?._dbId != null ? `/wiki/drug/${activeDrug._dbId}` : null;
-  }
-  const drugHomeHref = drugTabHref(currentTab ?? loadLastMonographTab());
-  // The numeric preview shows a drug with no monograph, or one about to
-  // redirect to its monograph. Either way no tab has a page to open yet, and
-  // a stale active drug from the previous page must not lend it its slug.
-  const isUnwrittenDrugPreview = DRUG_PREVIEW_PATH_RE.test(location.pathname);
+  const drugHomeHref = monographSlug
+    ? `/wiki/${encodeURIComponent(monographSlug)}`
+    : activeDrug?._dbId != null
+      ? `/wiki/drug/${activeDrug._dbId}`
+      : null;
 
   // Published browsing routes are open anonymously; the navigation must
   // expose those links as well. Restricted methods and provisional pattern
@@ -377,39 +339,6 @@ export function Header() {
         </div>
       </div>
 
-      {/* The active drug's monograph, one tab per former parameter box. */}
-      {/* Also shown when the optional drug-row lookup failed: the validated
-          monograph route alone is enough to navigate between tabs. */}
-      {(activeDrug || currentTab) && drugHomeHref && !isUnwrittenDrugPreview && (
-        <nav
-          aria-label={t('monographTabs.navLabel', {
-            drug: activeDrugName || monographSlug,
-          })}
-          className="flex gap-0.5 overflow-x-auto border-t border-white/10 px-3 sm:px-5"
-          data-testid="monograph-tab-nav"
-        >
-          {MONOGRAPH_TAB_IDS.map((tab) => {
-            const href = drugTabHref(tab);
-            if (!href) return null;
-            const isCurrent = tab === currentTab;
-            return (
-              <Link
-                key={tab}
-                to={href}
-                onClick={() => saveLastMonographTab(tab)}
-                aria-current={isCurrent ? 'page' : undefined}
-                className={`shrink-0 whitespace-nowrap border-b-2 px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  isCurrent
-                    ? 'border-white text-white'
-                    : 'border-transparent text-white/60 hover:text-white'
-                }`}
-              >
-                {t(monographTabLabelKey(tab))}
-              </Link>
-            );
-          })}
-        </nav>
-      )}
     </header>
   );
 }

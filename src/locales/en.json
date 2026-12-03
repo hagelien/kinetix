@@ -2756,11 +2756,7 @@
   },
   "monographTabs": {
     "overview": "Overview",
-    "navLabel": "{{drug}} monograph",
-    "parametersLabel": "Parameters",
-    "noParameters": "No parameter values recorded for this topic yet.",
-    "noText": "No text on this topic yet.",
-    "editTabText": "Edit the {{tab}} text"
+    "noParameters": "No parameter values recorded for this topic yet."
   },
   "agentFocus": {
     "title": "Agent focus",

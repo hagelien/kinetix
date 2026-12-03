@@ -40,16 +40,12 @@ import { capitalizeGenericDrugName, resolveDrugName } from '@/lib/drugNames';
 import { useDrugStore } from '@/stores/drugStore';
 import type { UserBadgeData } from '@/components/ui/UserBadge';
 import {
-  DEFAULT_MONOGRAPH_TAB,
+  MONOGRAPH_TAB_IDS,
   filterMonographHtmlForTab,
   isMonographTabId,
-  loadLastMonographTab,
   monographTabLabelKey,
-  monographTabPath,
-  saveLastMonographTab,
   tabForFact,
   tabForParameter,
-  type MonographTabId,
 } from '@/lib/monographTabs';
 import { DrugUnitScope } from '@/components/ui/DrugUnitScope';
 import { isEthanolDrug } from '@/lib/ethanolUnits';
@@ -176,45 +172,53 @@ export function WikiPage() {
   }, [slug]);
 
   const isMonograph = page?.pageType === 'drug_monograph';
-  const activeTab: MonographTabId = isMonographTabId(tabParam)
-    ? tabParam
-    : DEFAULT_MONOGRAPH_TAB;
 
-  // A drug monograph is always shown one tab at a time, and the tab is part
-  // of the URL so it can be bookmarked and shared. A bare `/wiki/<slug>`
-  // opens the tab a deep-linked parameter lives on, or else the tab the
-  // reader was last on — switching drug keeps the same topic in view.
+  // A drug page shows every parameter box on one page, one after another.
+  // The tab URLs it used to have (`/wiki/<slug>/<tab>`, still in bookmarks,
+  // notifications and old links) land on the same box: `/wiki/<slug>#<tab>`.
   useEffect(() => {
     if (!page || page.pageType !== 'drug_monograph' || page.slug !== slug) {
       return;
     }
-    if (isMonographTabId(tabParam)) {
-      saveLastMonographTab(tabParam);
+    if (tabParam === undefined) return;
+    const hash = isMonographTabId(tabParam) ? `#${tabParam}` : location.hash;
+    navigate(`/wiki/${encodeURIComponent(page.slug)}${location.search}${hash}`, {
+      replace: true,
+    });
+  }, [page, slug, tabParam, navigate, location.search, location.hash]);
+
+  // Which box to bring into view: the one the hash names, else the one that
+  // shows a deep-linked parameter (`?param=`) or fact (`?fact=`). The boxes
+  // render only once the drug's parameters have loaded, so the box scrolls
+  // itself into view when it mounts (see `scrollBoxIntoView`); this effect
+  // covers the case where it is already on screen.
+  const pendingScrollTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (!page || page.pageType !== 'drug_monograph' || page.slug !== slug) {
       return;
     }
+    if (tabParam !== undefined) return;
+    const fromHash = location.hash.slice(1);
     const linkedParam = searchParams.get('param');
     const linkedFact = searchParams.get('fact');
-    const target =
-      (tabParam === undefined && linkedParam
-        ? tabForParameter(linkedParam)
-        : null) ??
-      (tabParam === undefined && linkedFact
-        ? tabForFact(page.contentHtml ?? '', linkedFact)
-        : null) ??
-      loadLastMonographTab();
-    navigate(
-      `${monographTabPath(page.slug, target)}${location.search}${location.hash}`,
-      { replace: true },
-    );
-  }, [
-    page,
-    slug,
-    tabParam,
-    searchParams,
-    navigate,
-    location.search,
-    location.hash,
-  ]);
+    const target = isMonographTabId(fromHash)
+      ? fromHash
+      : ((linkedParam ? tabForParameter(linkedParam) : null) ??
+        (linkedFact ? tabForFact(page.contentHtml ?? '', linkedFact) : null));
+    if (!target) return;
+    const box = document.getElementById(target);
+    if (box) {
+      box.scrollIntoView?.({ block: 'start' });
+      pendingScrollTab.current = null;
+    } else {
+      pendingScrollTab.current = target;
+    }
+  }, [page, slug, tabParam, location.hash, searchParams]);
+  const scrollBoxIntoView = (tab: string) => (el: HTMLElement | null) => {
+    if (!el || pendingScrollTab.current !== tab) return;
+    pendingScrollTab.current = null;
+    el.scrollIntoView?.({ block: 'start' });
+  };
 
   const footnoteRefIds = useMemo(
     () => (page ? extractFootnoteIds(page.content) : []),
@@ -619,13 +623,12 @@ export function WikiPage() {
     );
   }
 
-  // A drug monograph shows one tab at a time. The drug's name lives in the
-  // app header (with the tab menu under it), so the page heading names the
-  // topic. The drug's identity block — names, aliases, seed prompt and the
-  // whole-monograph Edit — belongs to the overview (chemistry) tab only; the
-  // analytical methods that cover the drug sit with analytics & detection.
-  const tabHtml = filterMonographHtmlForTab(page.contentHtml ?? '', activeTab);
-  const isChemistryTab = activeTab === 'chemistry';
+  // A drug page shows all of its parameter boxes on one page, in the order
+  // of the former tabs, so a reader never has to pick a topic from a menu.
+  // The drug's identity block (names, aliases, seed prompt, Edit) heads the
+  // page; the analytical methods that cover the drug sit in the analytics &
+  // detection box. Any prose that belongs to a box's topic follows that box.
+  const html = page.contentHtml ?? '';
 
   return (
     <DrugUnitScope isEthanol={isEthanolDrug(matchedDrug)}>
@@ -634,80 +637,66 @@ export function WikiPage() {
         <div className="mb-6">
           {breadcrumbs}
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              {/* The page names its own drug. The header's drug comes from
-                  the global active drug, which still names the previous
-                  monograph until this one's row resolves (or forever, if
-                  that lookup fails), so it cannot be the only label. */}
-              <p
-                className="text-sm font-medium text-muted-foreground"
-                data-testid="monograph-drug-name"
-              >
-                {displayTitle}
-              </p>
-              <h1 className="text-3xl font-bold">
-                {t(monographTabLabelKey(activeTab))}
-              </h1>
+            <h1
+              className="min-w-0 text-3xl font-bold"
+              data-testid="monograph-drug-name"
+            >
+              {displayTitle}
+            </h1>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 text-sm">
+              {lastEdited}
+              <DrugSeedPromptButton drugName={seedPromptDrugName} />
+              {canEdit && (
+                <Link
+                  to={`/wiki/${page.slug}/edit`}
+                  className="bg-muted hover:bg-muted/80 px-3 py-1.5 rounded-md"
+                >
+                  {t('wiki.edit')}
+                </Link>
+              )}
             </div>
-            {isChemistryTab && (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 text-sm">
-                {lastEdited}
-                <DrugSeedPromptButton drugName={seedPromptDrugName} />
-                {canEdit && (
-                  <Link
-                    to={`/wiki/${page.slug}/edit`}
-                    className="bg-muted hover:bg-muted/80 px-3 py-1.5 rounded-md"
-                  >
-                    {t('wiki.edit')}
-                  </Link>
-                )}
-              </div>
-            )}
           </div>
-          {isChemistryTab && page.drugCid && (
-            <DrugMetadataHeader drugCid={page.drugCid} />
-          )}
-          {activeTab === 'analytics_detection' && (
-            <DrugAnalyticalMethods drug={drugComponent} />
-          )}
+          {page.drugCid && <DrugMetadataHeader drugCid={page.drugCid} />}
           {pendingEditNotice}
         </div>
 
         {page.drugCid ? (
-          <section
-            aria-label={t('monographTabs.parametersLabel')}
-            className="mb-8 rounded-lg border border-border bg-card p-4"
-          >
-            {/* Keyed by drug so a client-side switch between monographs never
-                shows the previous drug's values while the next one loads. */}
-            <DrugMonographSidebar
-              key={page.drugCid}
-              drugCid={page.drugCid}
-              sharedReferences={orderedRefs}
-              section={activeTab}
-            />
-          </section>
+          // Keyed by drug so a client-side switch between drugs never shows
+          // the previous drug's values while the next one loads.
+          <DrugMonographSidebar
+            key={page.drugCid}
+            drugCid={page.drugCid}
+            sharedReferences={orderedRefs}
+            sections={MONOGRAPH_TAB_IDS}
+            renderSection={(tab, content) => {
+              if (!isMonographTabId(tab)) return content;
+              const tabHtml = filterMonographHtmlForTab(html, tab);
+              const headingId = `${tab}-heading`;
+              return (
+                <>
+                  <section
+                    id={tab}
+                    ref={scrollBoxIntoView(tab)}
+                    aria-labelledby={headingId}
+                    data-testid={`drug-page-box-${tab}`}
+                    className="group/section mb-6 scroll-mt-4 rounded-lg border border-border bg-card p-4"
+                  >
+                    <h2 id={headingId} className="mb-3 text-lg font-semibold">
+                      {t(monographTabLabelKey(tab))}
+                    </h2>
+                    {tab === 'analytics_detection' && (
+                      <DrugAnalyticalMethods drug={drugComponent} />
+                    )}
+                    {content}
+                  </section>
+                  {tabHtml ? <div className="mb-8">{renderBody(tabHtml)}</div> : null}
+                </>
+              );
+            }}
+          />
+        ) : html ? (
+          renderBody(html)
         ) : null}
-
-        {tabHtml ? (
-          renderBody(tabHtml)
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {t('monographTabs.noText')}
-          </p>
-        )}
-        {canEdit && !isChemistryTab && (
-          <div className="mt-4 text-sm">
-            <Link
-              to={`/wiki/${page.slug}/edit?tab=${activeTab}`}
-              className="text-primary hover:underline"
-            >
-              {t('monographTabs.editTabText', {
-                tab: t(monographTabLabelKey(activeTab)),
-              })}
-            </Link>
-          </div>
-        )}
 
         <DrugReferencesList orderedRefs={orderedRefs} />
 

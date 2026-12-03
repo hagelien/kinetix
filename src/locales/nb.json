@@ -2756,11 +2756,7 @@
   },
   "monographTabs": {
     "overview": "Oversikt",
-    "navLabel": "Monografi for {{drug}}",
-    "parametersLabel": "Parametre",
-    "noParameters": "Ingen parameterverdier registrert for dette temaet ennå.",
-    "noText": "Ingen tekst om dette temaet ennå.",
-    "editTabText": "Rediger tekst: {{tab}}"
+    "noParameters": "Ingen parameterverdier registrert for dette temaet ennå."
   },
   "agentFocus": {
     "title": "Agentfokus",

@@ -1,8 +1,10 @@
+import { Fragment, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { WikiPage } from './WikiPage';
 import { useDrugStore } from '@/stores/drugStore';
+import { MONOGRAPH_TAB_IDS, monographTabLabelKey } from '@/lib/monographTabs';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -12,7 +14,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 // Everything around the page's own layout is stubbed: this suite is about
-// which drug and which tab the monograph page says it shows.
+// which drug the page says it shows and how its parameter boxes are laid out.
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ user: null }),
 }));
@@ -23,9 +25,24 @@ vi.mock('@/components/wiki/WikiRenderer', () => ({
   ),
   extractFootnoteIds: () => [],
 }));
+// The real sidebar renders every requested section through the page's
+// `renderSection`; the stub does the same with a marker for each box's
+// parameters, so the page's own wrapping is what is under test.
 vi.mock('@/components/wiki/DrugMonographSidebar', () => ({
-  DrugMonographSidebar: ({ section }: { section?: string }) => (
-    <div data-testid="parameter-box">{section}</div>
+  DrugMonographSidebar: ({
+    sections,
+    renderSection,
+  }: {
+    sections?: readonly string[];
+    renderSection?: (id: string, content: ReactNode) => ReactNode;
+  }) => (
+    <div data-testid="parameter-boxes">
+      {(sections ?? []).map((id) => (
+        <Fragment key={id}>
+          {renderSection?.(id, <span>{`params:${id}`}</span>)}
+        </Fragment>
+      ))}
+    </div>
   ),
 }));
 vi.mock('@/components/wiki/FactDiscussionPanel', () => ({
@@ -96,7 +113,9 @@ const page = {
 
 function Location() {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
+  return (
+    <div data-testid="location">{`${location.pathname}${location.hash}`}</div>
+  );
 }
 
 function renderAt(path: string) {
@@ -117,7 +136,7 @@ function renderAt(path: string) {
   );
 }
 
-describe('WikiPage drug monograph tabs', () => {
+describe('WikiPage drug page', () => {
   const originalDrugState = useDrugStore.getState();
 
   beforeEach(() => {
@@ -132,6 +151,8 @@ describe('WikiPage drug monograph tabs', () => {
       ),
     );
     vi.mocked(localStorage.getItem).mockReturnValue(null);
+    // jsdom does not implement scrolling; record which box asked for it.
+    Element.prototype.scrollIntoView = vi.fn();
   });
 
   afterEach(() => {
@@ -143,51 +164,86 @@ describe('WikiPage drug monograph tabs', () => {
 
   it('names its own drug even while the header still shows another one', async () => {
     // The header reads the global active drug, which still describes the
-    // monograph the reader came from until this page's row resolves.
+    // page the reader came from until this page's row resolves.
     useDrugStore.setState({
       activeDrug: { id: '9', names: { nb: 'morfin' } } as never,
     });
+    renderAt('/wiki/paracetamol');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Paracetamol' }),
+    ).toHaveAttribute('data-testid', 'monograph-drug-name');
+  });
+
+  it('shows every parameter box on one page, in order, with no tab menu', async () => {
+    renderAt('/wiki/paracetamol');
+
+    await screen.findByTestId('parameter-boxes');
+    const boxes = screen.getAllByTestId(/^drug-page-box-/);
+    expect(boxes.map((box) => box.id)).toEqual([...MONOGRAPH_TAB_IDS]);
+    for (const tab of MONOGRAPH_TAB_IDS) {
+      const box = screen.getByTestId(`drug-page-box-${tab}`);
+      expect(box).toHaveTextContent(`params:${tab}`);
+      expect(box).toHaveAccessibleName(monographTabLabelKey(tab));
+    }
+  });
+
+  it("puts each topic's prose right after its box", async () => {
+    renderAt('/wiki/paracetamol');
+
+    await screen.findByTestId('parameter-boxes');
+    const [pkProse, toxProse] = screen.getAllByTestId('prose') as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(pkProse).toHaveTextContent('PK text');
+    expect(pkProse).not.toHaveTextContent('Tox text');
+    expect(toxProse).toHaveTextContent('Tox text');
+    const follows = (box: Element, prose: Element) =>
+      box.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(
+      follows(screen.getByTestId('drug-page-box-pharmacokinetics'), pkProse),
+    ).toBeTruthy();
+    expect(
+      follows(screen.getByTestId('drug-page-box-metabolism'), pkProse),
+    ).toBeFalsy();
+    expect(
+      follows(
+        screen.getByTestId('drug-page-box-interpretive_concentrations'),
+        toxProse,
+      ),
+    ).toBeTruthy();
+  });
+
+  it('sends an old tab URL to that box on the one page', async () => {
     renderAt('/wiki/paracetamol/pharmacokinetics');
 
-    expect(
-      (await screen.findByTestId('monograph-drug-name')).textContent,
-    ).toBe('Paracetamol');
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: 'parameterGroups.pharmacokinetics',
-      }),
-    ).toBeInTheDocument();
-  });
-
-  it("shows only the tab's parameter box and prose", async () => {
-    renderAt('/wiki/paracetamol/interpretive_concentrations');
-
-    expect((await screen.findByTestId('parameter-box')).textContent).toBe(
-      'interpretive_concentrations',
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe(
+        '/wiki/paracetamol#pharmacokinetics',
+      ),
     );
-    const prose = screen.getByTestId('prose');
-    expect(prose.textContent).toContain('Tox text');
-    expect(prose.textContent).not.toContain('PK text');
   });
 
-  it('opens a bare monograph link on the tab a deep-linked parameter lives on', async () => {
+  it('scrolls a deep-linked parameter into view', async () => {
     renderAt('/wiki/paracetamol?param=halfLife&view=history');
 
     await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toBe(
-        '/wiki/paracetamol/pharmacokinetics',
-      ),
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
+    );
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
+      screen.getByTestId('drug-page-box-pharmacokinetics'),
     );
   });
 
-  it("opens a fact-comment link on the fact's tab", async () => {
+  it("scrolls a fact-comment link to the box whose topic holds the fact", async () => {
     renderAt('/wiki/paracetamol?fact=f-tox&comment=8');
 
     await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toBe(
-        '/wiki/paracetamol/interpretive_concentrations',
-      ),
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled(),
+    );
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
+      screen.getByTestId('drug-page-box-interpretive_concentrations'),
     );
   });
 
