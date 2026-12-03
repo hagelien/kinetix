@@ -4,7 +4,7 @@ import { FactView } from './FactView';
 
 /**
  * Callback invoked by the FactView's "Edit" affordance. Wired by the
- * MonographSectionEditor to open the EditFactPanel for a wiki_fact
+ * hosting editor to open the EditFactPanel for a wiki_fact
  * replace/remove submission.
  */
 export interface FactEditPayload {

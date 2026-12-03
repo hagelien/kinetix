@@ -31,6 +31,7 @@ import {
   CONVERSATION_ENTRY_ORIGIN,
 } from '../../api/_lib/conversationIngestionStore.js';
 import { ensureDrugMonograph } from '../../api/_lib/monograph-helpers.js';
+import { extractTopicSections } from '../../src/lib/topicSections.js';
 import { applyApprovedEdit } from '../../api/_lib/pending-edits-helpers.js';
 import {
   resetIntegrationDb,
@@ -44,6 +45,46 @@ let db: IntegrationDb;
 let userId: number;
 let drugId: number;
 let monographId: number;
+let factPageId: number;
+
+/**
+ * The standalone page the facts in these tests land on. Drug pages carry
+ * parameters only, so a fact is always written to a wiki page like this one:
+ * a heading per section (its `sectionId`), followed by that section's facts.
+ */
+const FACT_PAGE_SLUG = 'morfin-i-obduksjonsmateriale';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SectionView = Record<string, { body: { type: 'doc'; content: any[] } }>;
+
+/**
+ * A page's sections by id. The nodes are the page's own objects, so changing
+ * one changes the page document it came from.
+ */
+function sectionsOf(content: unknown): SectionView {
+  const out: SectionView = {};
+  for (const section of extractTopicSections(content as never)) {
+    out[section.sectionId] = {
+      body: { type: 'doc', content: section.bodyContent as never[] },
+    };
+  }
+  return out;
+}
+
+/** The page document for a set of sections, in the order given. */
+function toDoc(view: { sections: Record<string, { body?: { content?: unknown[] } }> }) {
+  return {
+    type: 'doc',
+    content: Object.entries(view.sections).flatMap(([sectionId, section]) => [
+      {
+        type: 'heading',
+        attrs: { level: 2, sectionId },
+        content: [{ type: 'text', text: sectionId }],
+      },
+      ...(section.body?.content ?? []),
+    ]),
+  };
+}
 
 const DIGEST = 'a'.repeat(64);
 
@@ -72,6 +113,30 @@ beforeEach(async () => {
     userId,
   );
   monographId = ensured.page.id;
+  const factDoc = toDoc({
+    sections: { forensic: { body: { content: [] } }, pk: { body: { content: [] } } },
+  });
+  const [factPage] = await db
+    .insert(wikiPages)
+    .values({
+      slug: FACT_PAGE_SLUG,
+      title: 'Morfin i obduksjonsmateriale',
+      content: factDoc as never,
+      contentHtml: renderHtml(factDoc),
+      pageType: 'topic',
+      status: 'published',
+      createdBy: userId,
+      updatedBy: userId,
+    })
+    .returning({ id: wikiPages.id });
+  factPageId = factPage!.id;
+  await db.insert(wikiRevisions).values({
+    pageId: factPageId,
+    content: factDoc as never,
+    contentHtml: renderHtml(factDoc),
+    editSummary: 'Opprettet',
+    createdBy: userId,
+  });
 });
 
 function source(key: string, pmid: string) {
@@ -117,8 +182,8 @@ function bundle(over: Record<string, unknown> = {}) {
       {
         type: 'wiki_fact',
         target: {
-          pageType: 'monograph',
-          drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+          pageType: 'topic',
+          pageSlug: FACT_PAGE_SLUG,
           sectionId: 'forensic',
         },
         operation: 'add',
@@ -153,7 +218,7 @@ describe('conversation ingestion — plan', () => {
     expect(plan.items[1]).toMatchObject({
       type: 'wiki_fact',
       disposition: 'ready',
-      pageId: monographId,
+      pageId: factPageId,
       sectionId: 'forensic',
       sectionFactCount: 0,
     });
@@ -338,7 +403,7 @@ describe('conversation ingestion — apply', () => {
     expect(result.citationsCreated).toBe(0);
   });
 
-  it('splices an accepted fact into the monograph through the approval path', async () => {
+  it('splices an accepted fact into the page through the approval path', async () => {
     const doc = parse(bundle());
     const result = await applyIngestion(doc, { userId, accept: [1] });
 
@@ -347,9 +412,8 @@ describe('conversation ingestion — apply', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const forensic = (page!.content as { sections?: Record<string, { body?: { content?: unknown[] } }> })
-      .sections?.forensic;
+      .where(eq(wikiPages.id, factPageId));
+    const forensic = sectionsOf(page!.content).forensic;
     const facts = (forensic?.body?.content ?? []).filter(
       (n) => (n as { type?: string }).type === 'fact',
     );
@@ -368,7 +432,7 @@ describe('conversation ingestion — apply', () => {
     const revisions = await db
       .select()
       .from(wikiRevisions)
-      .where(eq(wikiRevisions.pageId, monographId));
+      .where(eq(wikiRevisions.pageId, factPageId));
     expect(revisions.length).toBeGreaterThan(1);
   });
 
@@ -741,17 +805,15 @@ describe('conversation ingestion — identity and anchoring', () => {
 
   it('anchors a replace on where the fact actually is, not where the bundle looked', async () => {
     // Land a fact, then move it to another section behind the importer's back —
-    // an editor reorganising a monograph does exactly this.
+    // an editor reorganising a page does exactly this.
     const first = parse(bundle());
     await applyIngestion(first, { userId, accept: [1] });
 
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const content = page!.content as {
-      sections: Record<string, { body?: { type: string; content: unknown[] } }>;
-    };
+      .where(eq(wikiPages.id, factPageId));
+    const content = { sections: sectionsOf(page!.content) };
     const node = content.sections.forensic!.body!.content[0] as {
       attrs: { factId: string };
     };
@@ -766,8 +828,8 @@ describe('conversation ingestion — identity and anchoring', () => {
     };
     await db
       .update(wikiPages)
-      .set({ content: moved as never, contentHtml: renderHtml(moved) })
-      .where(eq(wikiPages.id, monographId));
+      .set({ content: toDoc(moved) as never, contentHtml: renderHtml(toDoc(moved)) })
+      .where(eq(wikiPages.id, factPageId));
 
     const replacement = parse(
       bundle({
@@ -776,8 +838,8 @@ describe('conversation ingestion — identity and anchoring', () => {
           {
             type: 'wiki_fact',
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
             operation: 'replace',
@@ -800,10 +862,8 @@ describe('conversation ingestion — identity and anchoring', () => {
     const [after] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const pk = (after!.content as {
-      sections: Record<string, { body?: { content?: Array<{ content?: unknown }> } }>;
-    }).sections.pk;
+      .where(eq(wikiPages.id, factPageId));
+    const pk = sectionsOf(after!.content).pk;
     expect(JSON.stringify(pk)).toContain('administrasjonsvei');
   });
 
@@ -814,11 +874,9 @@ describe('conversation ingestion — identity and anchoring', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
     const factId = (
-      (page!.content as {
-        sections: Record<string, { body: { content: Array<{ attrs: { factId: string } }> } }>;
-      }).sections.forensic.body.content[0]
+      sectionsOf(page!.content).forensic.body.content[0]
     ).attrs.factId;
 
     const replacement = parse(
@@ -828,8 +886,8 @@ describe('conversation ingestion — identity and anchoring', () => {
           {
             type: 'wiki_fact',
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
             operation: 'replace',
@@ -857,7 +915,7 @@ describe('conversation ingestion — identity and anchoring', () => {
     const revisions = await db
       .select()
       .from(wikiRevisions)
-      .where(eq(wikiRevisions.pageId, monographId));
+      .where(eq(wikiRevisions.pageId, factPageId));
     // Creation + the add + the replace. The re-apply added nothing.
     expect(revisions).toHaveLength(3);
   });
@@ -883,75 +941,15 @@ describe('conversation ingestion — identity and anchoring', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
     const facts = (
-      (page!.content as {
-        sections: Record<string, { body?: { content?: unknown[] } }>;
-      }).sections.forensic?.body?.content ?? []
+      sectionsOf(page!.content).forensic?.body?.content ?? []
     ).filter((n) => (n as { type?: string }).type === 'fact');
     expect(facts).toHaveLength(1);
   });
 });
 
 describe('conversation ingestion — collision and concurrency', () => {
-  it('does not adopt another drug\'s monograph when a CID collides with its id', async () => {
-    // The classic Kinetix collision: this drug's PubChem CID is another drug's
-    // internal id, so the other drug's modern monograph carries `drug_cid` =
-    // our CID. Treating that as a legacy link would splice the fact into the
-    // wrong drug's page.
-    const other = await seedDrug(db, {
-      slug: 'karbonmonoksid',
-      names: { nb: 'Karbonmonoksid', en: 'Carbon monoxide' },
-      searchKey: 'karbonmonoksid\tcarbon monoxide',
-    });
-    const collidingId = other;
-    await ensureDrugMonograph(
-      db as never,
-      { id: other, names: { nb: 'Karbonmonoksid', en: 'Carbon monoxide' } },
-      userId,
-    );
-    // A drug whose CID equals the other drug's id, and with no monograph of
-    // its own.
-    const orphan = await seedDrug(db, {
-      slug: 'nbome',
-      names: { nb: '25C-NBOMe', en: '25C-NBOMe' },
-      pubchemCid: collidingId,
-      searchKey: '25c-nbome',
-    });
-
-    const doc = parse(
-      bundle({
-        items: [
-          {
-            ...bundle().items[1],
-            target: {
-              pageType: 'monograph',
-              drug: { drugName: '25C-NBOMe', pubchemCid: collidingId },
-              sectionId: 'forensic',
-            },
-          },
-        ],
-      }),
-    );
-
-    const plan = await planIngestion(doc);
-    // No monograph of its own yet, so none is adopted: one is minted on apply.
-    expect(plan.items[0]).toMatchObject({ disposition: 'ready', pageId: null });
-
-    await applyIngestion(doc, { userId, accept: [0] });
-
-    const pages = await db
-      .select()
-      .from(wikiPages)
-      .where(eq(wikiPages.pageType, 'drug_monograph'));
-    const orphanPage = pages.find((p) => p.drugCid === orphan);
-    const otherPage = pages.find((p) => p.drugCid === other);
-    expect(orphanPage).toBeDefined();
-    // The fact landed on the drug it names, and the colliding page is untouched.
-    expect(JSON.stringify(orphanPage!.content)).toContain('forr\u00e5tnelsesgrad');
-    expect(JSON.stringify(otherPage!.content)).not.toContain('forr\u00e5tnelsesgrad');
-  });
-
   it('does not double-insert an observation when two applies race', async () => {
     const doc = parse(bundle());
     // Both requests plan before either inserts. What this pins down is that the
@@ -1499,12 +1497,8 @@ describe('conversation ingestion — the row you agreed to', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const node = (
-      page!.content as {
-        sections: Record<string, { body: { content: Array<{ attrs: { factId: string } }> } }>;
-      }
-    ).sections.forensic.body.content[0]!;
+      .where(eq(wikiPages.id, factPageId));
+    const node = sectionsOf(page!.content).forensic.body.content[0]!;
     const factId = node.attrs.factId;
 
     const replacement = parse(
@@ -1514,8 +1508,8 @@ describe('conversation ingestion — the row you agreed to', () => {
           {
             type: 'wiki_fact',
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
             operation: 'replace',
@@ -1535,16 +1529,14 @@ describe('conversation ingestion — the row you agreed to', () => {
     );
 
     // An editor rewrites the fact the admin was told would be replaced.
-    const rewritten = JSON.parse(JSON.stringify(page!.content)) as {
-      sections: Record<string, { body: { content: Array<{ content: unknown[] }> } }>;
-    };
-    rewritten.sections.forensic.body.content[0]!.content = [
+    const rewritten: unknown = JSON.parse(JSON.stringify(page!.content));
+    sectionsOf(rewritten).forensic.body.content[0]!.content = [
       { type: 'paragraph', content: [{ type: 'text', text: 'Helt ny tekst.' }] },
     ];
     await db
       .update(wikiPages)
       .set({ content: rewritten as never })
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
 
     const result = await applyIngestion(replacement, {
       userId,
@@ -1558,7 +1550,7 @@ describe('conversation ingestion — the row you agreed to', () => {
     const [after] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
     expect(JSON.stringify(after!.content)).toContain('Helt ny tekst.');
   });
 
@@ -1740,10 +1732,8 @@ describe('conversation ingestion — handles and anchors as displayed', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const content = page!.content as {
-      sections: Record<string, { body?: { type: string; content: unknown[] } }>;
-    };
+      .where(eq(wikiPages.id, factPageId));
+    const content = { sections: sectionsOf(page!.content) };
     const node = content.sections.forensic!.body!.content[0] as {
       attrs: { factId: string };
     };
@@ -1757,8 +1747,8 @@ describe('conversation ingestion — handles and anchors as displayed', () => {
     };
     await db
       .update(wikiPages)
-      .set({ content: moved as never, contentHtml: renderHtml(moved) })
-      .where(eq(wikiPages.id, monographId));
+      .set({ content: toDoc(moved) as never, contentHtml: renderHtml(toDoc(moved)) })
+      .where(eq(wikiPages.id, factPageId));
 
     const replacement = parse(
       bundle({
@@ -1767,8 +1757,8 @@ describe('conversation ingestion — handles and anchors as displayed', () => {
           {
             type: 'wiki_fact',
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
             operation: 'replace',
@@ -1789,69 +1779,16 @@ describe('conversation ingestion — handles and anchors as displayed', () => {
   });
 });
 
-describe('conversation ingestion — a page id is an assertion, not a fact', () => {
-  it('blocks a monograph target naming another drug\'s monograph', async () => {
-    const other = await seedDrug(db, {
-      slug: 'kodein',
-      names: { nb: 'Kodein', en: 'Codeine' },
-      pubchemCid: 5284371,
-      searchKey: 'kodein\tcodeine',
-    });
-    const otherPage = await ensureDrugMonograph(
-      db as never,
-      { id: other, names: { nb: 'Kodein', en: 'Codeine' } },
-      userId,
-    );
-
-    // Right drug, wrong page id — the shape a model produces when it guesses an
-    // id. Without the cross-check, morphine's fact lands on codeine's page.
-    const doc = parse(
-      bundle({
-        items: [
-          {
-            ...bundle().items[1],
-            target: {
-              pageType: 'monograph',
-              pageId: otherPage.page.id,
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
-              sectionId: 'forensic',
-            },
-          },
-        ],
-      }),
-    );
-
-    const plan = await planIngestion(doc);
-    expect(plan.items[0]).toMatchObject({
-      disposition: 'blocked',
-      reason: 'page_identity_conflict',
-    });
-
+describe('conversation ingestion — drug pages carry no text', () => {
+  async function drugPageText(): Promise<string> {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, otherPage.page.id));
-    expect(JSON.stringify(page!.content)).not.toContain('forråtnelsesgrad');
-  });
+      .where(eq(wikiPages.id, monographId));
+    return JSON.stringify(page!.content);
+  }
 
-  it('does not treat a page keyed by the drug\'s PubChem CID as its monograph', async () => {
-    // `wiki_pages.drug_cid` holds `drugs.id`. A page carrying morphine's CID is
-    // not morphine's monograph — the number could as well be another drug's
-    // id — so naming it as morphine's page is an identity conflict.
-    const [cidKeyed] = await db
-      .insert(wikiPages)
-      .values({
-        slug: 'morfin-cid',
-        title: 'Morfin',
-        content: { type: 'doc', content: [] } as never,
-        pageType: 'drug_monograph',
-        drugCid: 5288826,
-        status: 'published',
-        createdBy: userId,
-        updatedBy: userId,
-      })
-      .returning({ id: wikiPages.id });
-
+  it('blocks a fact aimed at a drug page through its drug, and writes nothing', async () => {
     const doc = parse(
       bundle({
         items: [
@@ -1859,7 +1796,6 @@ describe('conversation ingestion — a page id is an assertion, not a fact', () 
             ...bundle().items[1],
             target: {
               pageType: 'monograph',
-              pageId: cidKeyed!.id,
               drug: { drugName: 'Morphine', pubchemCid: 5288826 },
               sectionId: 'forensic',
             },
@@ -1868,36 +1804,49 @@ describe('conversation ingestion — a page id is an assertion, not a fact', () 
       }),
     );
 
-    const plan = await planIngestion(doc);
-    expect(plan.items[0]).toMatchObject({
+    expect((await planIngestion(doc)).items[0]).toMatchObject({
       disposition: 'blocked',
-      reason: 'page_identity_conflict',
+      reason: 'drug_page_text_retired',
     });
+    const result = await applyIngestion(doc, { userId, accept: [0] });
+    expect(result.counts).toMatchObject({ applied: 0 });
+    expect(await db.select().from(pendingEdits)).toHaveLength(0);
+    expect(await drugPageText()).not.toContain('forråtnelsesgrad');
   });
 
-  it('blocks a monograph target naming a topic page', async () => {
-    const [topic] = await db
-      .insert(wikiPages)
-      .values({
-        slug: 'temaside',
-        title: 'Temaside',
-        content: { type: 'doc', content: [] } as never,
-        pageType: 'topic',
-        status: 'published',
-        createdBy: userId,
-        updatedBy: userId,
-      })
-      .returning({ id: wikiPages.id });
+  it('blocks a fact aimed at a drug page by its id or slug', async () => {
+    const [drugPage] = await db
+      .select({ slug: wikiPages.slug })
+      .from(wikiPages)
+      .where(eq(wikiPages.id, monographId));
+    for (const target of [
+      { pageType: 'topic', pageId: monographId, sectionId: 'forensic' },
+      { pageType: 'topic', pageSlug: drugPage!.slug, sectionId: 'forensic' },
+    ]) {
+      const doc = parse(
+        bundle({ items: [{ ...bundle().items[1], target }] }),
+      );
+      expect((await planIngestion(doc)).items[0]).toMatchObject({
+        disposition: 'blocked',
+        reason: 'drug_page_text_retired',
+      });
+    }
+  });
+});
 
+describe('conversation ingestion — a page id is an assertion, not a fact', () => {
+  it('blocks a fact whose page id and slug name different pages', async () => {
+    // Right slug, wrong page id: the shape a model produces when it guesses an
+    // id. Without the cross-check, the fact lands on whichever page the id is.
     const doc = parse(
       bundle({
         items: [
           {
             ...bundle().items[1],
             target: {
-              pageType: 'monograph',
-              pageId: topic!.id,
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageId: monographId,
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
           },
@@ -2025,15 +1974,8 @@ describe('conversation ingestion — provenance and paper-wide state', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const node = (
-      page!.content as {
-        sections: Record<
-          string,
-          { body: { content: Array<{ attrs: { factId: string; referenceIds: number[] } }> } }
-        >;
-      }
-    ).sections.forensic.body.content[0]!;
+      .where(eq(wikiPages.id, factPageId));
+    const node = sectionsOf(page!.content).forensic.body.content[0]!;
 
     const replacement = parse(
       bundle({
@@ -2042,8 +1984,8 @@ describe('conversation ingestion — provenance and paper-wide state', () => {
           {
             type: 'wiki_fact',
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'forensic',
             },
             operation: 'replace',
@@ -2072,19 +2014,14 @@ describe('conversation ingestion — provenance and paper-wide state', () => {
       .insert(citations)
       .values({ type: 'pmid', identifier: '99999999', createdBy: userId })
       .returning({ id: citations.id });
-    const rewritten = JSON.parse(JSON.stringify(page!.content)) as {
-      sections: Record<
-        string,
-        { body: { content: Array<{ attrs: { referenceIds: number[] } }> } }
-      >;
-    };
-    rewritten.sections.forensic.body.content[0]!.attrs.referenceIds = [
+    const rewritten: unknown = JSON.parse(JSON.stringify(page!.content));
+    sectionsOf(rewritten).forensic.body.content[0]!.attrs.referenceIds = [
       otherCitation!.id,
     ];
     await db
       .update(wikiPages)
       .set({ content: rewritten as never })
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
 
     const after = await planIngestion(replacement);
     expect(after.items[0]!.fingerprint).not.toBe(shown.fingerprint);
@@ -2092,7 +2029,7 @@ describe('conversation ingestion — provenance and paper-wide state', () => {
 });
 
 describe('conversation ingestion — unverified facts go to the review queue', () => {
-  /** The same monograph fact, but its paper was never read in full. */
+  /** The same fact, but its paper was never read in full. */
   function unverifiedBundle(over: Record<string, unknown> = {}) {
     const unread = {
       ...source('S2', '10201674'),
@@ -2116,11 +2053,11 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       reason: 'sources_not_read_in_full',
       detail: 'S2',
       unverifiedSourceKeys: ['S2'],
-      pageId: monographId,
+      pageId: factPageId,
     });
   });
 
-  it('stages a pending edit and leaves the monograph untouched', async () => {
+  it('stages a pending edit and leaves the page untouched', async () => {
     const doc = parse(unverifiedBundle());
     const result = await applyIngestion(doc, { userId, accept: [0] });
 
@@ -2134,7 +2071,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     expect(edits[0]).toMatchObject({
       editType: 'wiki_fact',
       status: 'pending',
-      targetId: monographId,
+      targetId: factPageId,
       sectionId: 'forensic',
       factOperation: 'add',
       submittedBy: userId,
@@ -2155,10 +2092,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const forensic = (
-      page!.content as { sections?: Record<string, { body?: { content?: unknown[] } }> }
-    ).sections?.forensic;
+      .where(eq(wikiPages.id, factPageId));
+    const forensic = sectionsOf(page!.content).forensic;
     const facts = (forensic?.body?.content ?? []).filter(
       (n) => (n as { type?: string }).type === 'fact',
     );
@@ -2266,8 +2201,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
           {
             ...(bundle().items[1] as Record<string, unknown>),
             target: {
-              pageType: 'monograph',
-              drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+              pageType: 'topic',
+              pageSlug: FACT_PAGE_SLUG,
               sectionId: 'pk',
             },
           },
@@ -2312,15 +2247,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const factId = (
-      page!.content as {
-        sections: Record<
-          string,
-          { body: { content: Array<{ attrs: { factId: string } }> } }
-        >;
-      }
-    ).sections.forensic.body.content[0]!.attrs.factId;
+      .where(eq(wikiPages.id, factPageId));
+    const factId = sectionsOf(page!.content).forensic.body.content[0]!.attrs.factId;
 
     const unread = (key: string, pmid: string) => ({
       ...source(key, pmid),
@@ -2335,8 +2263,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
             {
               type: 'wiki_fact',
               target: {
-                pageType: 'monograph',
-                drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+                pageType: 'topic',
+                pageSlug: FACT_PAGE_SLUG,
                 sectionId: 'forensic',
               },
               operation: 'replace',
@@ -2420,10 +2348,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const forensic = (
-      page!.content as { sections?: Record<string, { body?: { content?: unknown[] } }> }
-    ).sections?.forensic;
+      .where(eq(wikiPages.id, factPageId));
+    const forensic = sectionsOf(page!.content).forensic;
     const facts = (forensic?.body?.content ?? []).filter(
       (n) => (n as { type?: string }).type === 'fact',
     );
@@ -2440,15 +2366,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       const [page] = await db
         .select({ content: wikiPages.content })
         .from(wikiPages)
-        .where(eq(wikiPages.id, monographId));
-      return (
-        page!.content as {
-          sections: Record<
-            string,
-            { body: { content: Array<{ attrs: { factId: string } }> } }
-          >;
-        }
-      ).sections.forensic.body.content[0]!.attrs.factId;
+        .where(eq(wikiPages.id, factPageId));
+      return sectionsOf(page!.content).forensic.body.content[0]!.attrs.factId;
     }
 
     const statement =
@@ -2459,7 +2378,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
 
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'add',
           statement,
@@ -2472,7 +2391,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       // Section-local, exactly as the planner's check is.
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'pk',
           operation: 'add',
           statement,
@@ -2493,7 +2412,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
 
       const ask = (referenceIds: number[]) =>
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'replace',
           statement,
@@ -2513,7 +2432,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
 
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'replace',
           statement,
@@ -2530,7 +2449,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       // else's queue that they can never approve.
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'replace',
           statement: 'Uansett hvilken setning.',
@@ -2551,10 +2470,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       const [before] = await db
         .select({ content: wikiPages.content })
         .from(wikiPages)
-        .where(eq(wikiPages.id, monographId));
-      const content = before!.content as {
-        sections: Record<string, { body: { content: unknown[] } }>;
-      };
+        .where(eq(wikiPages.id, factPageId));
+      const content = { sections: sectionsOf(before!.content) };
       // Move the fact from `forensic` to `pk`.
       const node = content.sections.forensic!.body.content[0];
       content.sections.forensic!.body.content = [];
@@ -2562,12 +2479,12 @@ describe('conversation ingestion — unverified facts go to the review queue', (
       content.sections.pk.body.content = [node];
       await db
         .update(wikiPages)
-        .set({ content: content as never })
-        .where(eq(wikiPages.id, monographId));
+        .set({ content: toDoc(content) as never })
+        .where(eq(wikiPages.id, factPageId));
 
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'replace',
           statement: 'Noe annet.',
@@ -2627,7 +2544,7 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     it('treats a `remove` whose anchor is gone as already done', async () => {
       await expect(
         liveFactVerdict(db as never, {
-          pageId: monographId,
+          pageId: factPageId,
           sectionId: 'forensic',
           operation: 'remove',
           statement: null,
@@ -2782,10 +2699,8 @@ describe('conversation ingestion — unverified facts go to the review queue', (
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
-    const forensic = (
-      page!.content as { sections?: Record<string, { body?: { content?: unknown[] } }> }
-    ).sections?.forensic;
+      .where(eq(wikiPages.id, factPageId));
+    const forensic = sectionsOf(page!.content).forensic;
     const facts = (forensic?.body?.content ?? []).filter(
       (n) => (n as { type?: string }).type === 'fact',
     );

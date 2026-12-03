@@ -176,7 +176,7 @@ function topicDoc(sectionId = 'pharmacology') {
 }
 
 interface SeedOptions {
-  /** Defaults to a `drug_monograph` page with an empty `pk` section. */
+  /** Defaults to a topic page with an empty `pk` section. */
   pageType?: string;
   content?: unknown;
   /** The pending edit's target section. Defaults to `pk`. */
@@ -230,11 +230,8 @@ async function seedWorld(
     .values({
       slug: 'diazepam',
       title: 'Diazepam',
-      pageType: options.pageType ?? 'drug_monograph',
-      content: (options.content ?? {
-        version: 2,
-        sections: { pk: { body: { type: 'doc', content: [] } } },
-      }) as never,
+      pageType: options.pageType ?? 'topic',
+      content: (options.content ?? topicDoc('pk')) as never,
       status: 'published',
       createdBy: authorUserId,
       updatedBy: authorUserId,
@@ -705,71 +702,21 @@ describe('8. a pending edit conflicts with a direct mutation of its target', () 
    * behaviour was undecided — see §3.2 of
    * `docs/plans/2026-08-26-test-strategy-audit.md`.
    *
-   * `add` now upserts on factId rather than splicing blind, so the first test
-   * asserts the decided behaviour: the approval still wins, but it updates the
-   * fact in place instead of leaving the page carrying it twice.
-   *
-   * The second test stays **characterization**. On a monograph a section is a
-   * schema entry, not an authored node, and `normalizeMonographContentV2`
-   * prunes any section with no content — so "the admin deleted it" and "it is
-   * empty" are the same stored state, and refusing the approval would reject
-   * every first fact into a fresh section. The topic-page equivalent, where a
-   * section really is a node an admin can delete, is guarded in scenario 9.
+   * `add` now upserts on factId rather than splicing blind: the approval still
+   * wins, but it updates the fact in place instead of leaving the page carrying
+   * it twice. Scenario 9 pins that on a topic page; this block pins that both
+   * engines agree, and that a drug page, which carries no text, takes none.
    */
-  it('updates, rather than duplicates, a fact an admin already added by hand', async () => {
-    const world = await seedWorld(['flagship', 'mid']);
+  it('publishes no fact onto a drug page, even with every verdict in', async () => {
+    const world = await seedWorld(['flagship', 'mid'], {
+      pageType: 'drug_monograph',
+      content: { type: 'doc', content: [] },
+    });
     await postVerdict({ editId: world.editId, reviewer: world.reviewers[0]! });
-
-    // An admin edits the page directly, adding the very fact the pending edit
-    // proposes — same `factId`, same statement.
-    await db
-      .update(wikiPages)
-      .set({
-        content: {
-          version: 2,
-          sections: {
-            pk: { body: { type: 'doc', content: [factNode()] } },
-          },
-        },
-        updatedBy: world.moderatorUserId,
-      })
-      .where(eq(wikiPages.id, world.pageId));
-    expect(await factOccurrences(world.pageId)).toBe(1);
-
     await postVerdict({ editId: world.editId, reviewer: world.reviewers[1]! });
 
-    // The collision is still not *detected* — the review token did not change
-    // and the apply does not re-check the target. It is resolved instead: the
-    // approved node replaces the hand-written one at its existing location, so
-    // the page carries exactly one copy and the revision history records which
-    // version won.
-    expect(await statusOf(world.editId)).toBe('approved');
-    expect(await factOccurrences(world.pageId)).toBe(1);
-    expect(await factText(world.pageId)).toBe(STATEMENT);
-  });
-
-  it('publishes into a monograph section the admin emptied', async () => {
-    const world = await seedWorld(['flagship', 'mid']);
-    await postVerdict({ editId: world.editId, reviewer: world.reviewers[0]! });
-
-    // The admin removes the section the fact was queued against.
-    await db
-      .update(wikiPages)
-      .set({
-        content: { version: 2, sections: {} },
-        updatedBy: world.moderatorUserId,
-      })
-      .where(eq(wikiPages.id, world.pageId));
-
-    await postVerdict({ editId: world.editId, reviewer: world.reviewers[1]! });
-
-    // The apply materializes `pk` and publishes into it. That is the same code
-    // path as a first fact into any fresh section, because an emptied
-    // monograph section and an untouched one are stored identically — see the
-    // block comment above. Pinned so a future attempt to refuse the missing
-    // anchor here has to confront that it cannot tell the two apart.
-    expect(await statusOf(world.editId)).toBe('approved');
-    expect(await factOccurrences(world.pageId)).toBe(1);
+    expect(await statusOf(world.editId)).not.toBe('approved');
+    expect(await factOccurrences(world.pageId)).toBe(0);
   });
 
   it('is the same under the generic engine, so cutover changes nothing here', async () => {
@@ -785,10 +732,8 @@ describe('8. a pending edit conflicts with a direct mutation of its target', () 
       .update(wikiPages)
       .set({
         content: {
-          version: 2,
-          sections: {
-            pk: { body: { type: 'doc', content: [factNode()] } },
-          },
+          type: 'doc',
+          content: [...topicDoc('pk').content, factNode()],
         },
         updatedBy: world.moderatorUserId,
       })

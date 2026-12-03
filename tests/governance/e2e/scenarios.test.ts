@@ -206,8 +206,17 @@ async function seedWorld(opts: {
     .values({
       slug: 'diazepam',
       title: 'Diazepam',
-      pageType: 'drug_monograph',
-      content: { version: 2, sections: { pk: { body: { type: 'doc', content: [] } } } },
+      pageType: 'topic',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2, sectionId: 'pk' },
+            content: [{ type: 'text', text: 'Farmakokinetikk' }],
+          },
+        ],
+      },
       status: 'published',
       createdBy: authorUserId,
       updatedBy: authorUserId,

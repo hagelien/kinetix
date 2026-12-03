@@ -105,7 +105,7 @@ async function seedReturnedFact(submittedBy: number): Promise<{ id: number; cita
       slug: 'a-page',
       title: 'A page',
       content: {},
-      pageType: 'drug_monograph',
+      pageType: 'topic',
       status: 'published',
       createdBy: author,
       updatedBy: author,

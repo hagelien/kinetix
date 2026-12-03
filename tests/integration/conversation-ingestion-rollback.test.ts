@@ -52,7 +52,6 @@ vi.mock('../../api/_lib/pending-edits-helpers.js', async (importOriginal) => {
 import { citations, paperReviews, pendingEdits, wikiPages } from '../../db/schema.js';
 import { parseConversationIngestion } from '../../src/lib/conversationIngestion.js';
 import { applyIngestion } from '../../api/_lib/conversationIngestionStore.js';
-import { ensureDrugMonograph } from '../../api/_lib/monograph-helpers.js';
 import {
   resetIntegrationDb,
   setupIntegrationDb,
@@ -63,7 +62,7 @@ import { seedDrug, seedUser } from './setup/seed.js';
 
 let db: IntegrationDb;
 let userId: number;
-let monographId: number;
+let factPageId: number;
 
 beforeAll(async () => {
   db = await setupIntegrationDb();
@@ -80,18 +79,35 @@ beforeEach(async () => {
     username: 'ingester',
     role: 'admin',
   });
-  const drugId = await seedDrug(db, {
+  await seedDrug(db, {
     slug: 'morfin',
     names: { nb: 'Morfin', en: 'Morphine' },
     pubchemCid: 5288826,
     searchKey: 'morfin\tmorphine',
   });
-  const ensured = await ensureDrugMonograph(
-    db as never,
-    { id: drugId, names: { nb: 'Morfin', en: 'Morphine' } },
-    userId,
-  );
-  monographId = ensured.page.id;
+  // Drug pages carry no text, so the fact goes on a standalone page.
+  const [factPage] = await db
+    .insert(wikiPages)
+    .values({
+      slug: 'morfin-i-obduksjonsmateriale',
+      title: 'Morfin i obduksjonsmateriale',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'heading',
+            attrs: { level: 2, sectionId: 'forensic' },
+            content: [{ type: 'text', text: 'Rettsmedisin' }],
+          },
+        ],
+      } as never,
+      pageType: 'topic',
+      status: 'published',
+      createdBy: userId,
+      updatedBy: userId,
+    })
+    .returning({ id: wikiPages.id });
+  factPageId = factPage!.id;
 });
 
 const BUNDLE = {
@@ -117,8 +133,8 @@ const BUNDLE = {
     {
       type: 'wiki_fact',
       target: {
-        pageType: 'monograph',
-        drug: { drugName: 'Morphine', pubchemCid: 5288826 },
+        pageType: 'topic',
+        pageSlug: 'morfin-i-obduksjonsmateriale',
         sectionId: 'forensic',
       },
       operation: 'add',
@@ -151,7 +167,7 @@ describe('conversation ingestion — approval failure', () => {
     const [page] = await db
       .select({ content: wikiPages.content })
       .from(wikiPages)
-      .where(eq(wikiPages.id, monographId));
+      .where(eq(wikiPages.id, factPageId));
     expect(JSON.stringify(page!.content)).not.toContain('forråtnelsesgrad');
   });
 
