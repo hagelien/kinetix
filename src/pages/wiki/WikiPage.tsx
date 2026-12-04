@@ -212,7 +212,15 @@ export function WikiPage() {
   const scrollBoxIntoView = (tab: string) => (el: HTMLElement | null) => {
     if (!el || pendingScrollTab.current !== tab) return;
     pendingScrollTab.current = null;
-    el.scrollIntoView?.({ block: 'start' });
+    // The boxes are placed in columns only after they mount (the layout
+    // measures them first), so scroll once that placement has rendered
+    // rather than to where the box sat before it.
+    const scroll = () => el.scrollIntoView?.({ block: 'start' });
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(scroll);
+    } else {
+      scroll();
+    }
   };
 
   // A drug page carries no text, so none of its stored prose footnotes count
@@ -625,7 +633,7 @@ export function WikiPage() {
                   ref={scrollBoxIntoView(tab)}
                   aria-labelledby={headingId}
                   data-testid={`drug-page-box-${tab}`}
-                  className="group/section mb-6 scroll-mt-4 rounded-lg border border-border bg-card p-4"
+                  className="group/section scroll-mt-4 rounded-lg border border-border bg-card p-4"
                 >
                   <h2 id={headingId} className="mb-3 text-lg font-semibold">
                     {t(monographTabLabelKey(tab))}

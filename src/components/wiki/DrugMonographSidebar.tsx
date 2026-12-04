@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -20,6 +19,7 @@ import {
   Scale,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { MasonryGrid } from '@/components/ui/MasonryGrid';
 import { useAuthStore } from '@/stores/authStore';
 import { useCan, usePermissionOverrides } from '@/lib/usePermissions';
 import { showToast } from '@/lib/toast';
@@ -157,12 +157,24 @@ const PARAMETER_GROUP_BY_ID = new Map(PARAMETER_GROUPS.map((g) => [g.id, g]));
 
 /**
  * Column layout for lists of short, independent items (parameter rows,
- * mechanisms, metabolism blocks, method limits) when a section fills the
- * monograph tab: one column on small screens, two from `md`, three from `xl`.
- * Wide content — the postmortem cohort table, Cmax readings, free-text
- * notes — stays full width outside these grids.
+ * mechanisms, metabolism blocks, method limits) inside a drug-page box: as
+ * many columns of at least 16rem as the BOX is wide (not the window), so the
+ * same rows sit in one column in a box that shares the page width with
+ * others and spread out in a box that has the whole width. Wide content —
+ * the postmortem cohort table, Cmax readings, free-text notes — stays full
+ * width outside these grids.
  */
-const TAB_COLUMNS = 'grid gap-x-8 md:grid-cols-2 xl:grid-cols-3';
+const TAB_COLUMNS =
+  'grid gap-x-8 grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))]';
+
+/**
+ * Drug-page boxes that take the whole page width instead of a column: the
+ * postmortem box carries the cohort table, which needs the width, and it is
+ * last, so spanning leaves no gap after it.
+ */
+const FULL_WIDTH_SECTIONS: ReadonlySet<SidebarSectionId> = new Set([
+  'postmortem',
+]);
 const SIDEBAR_SECTION_STORAGE_KEY = 'kinetix.monographSidebar.expandedSection';
 const DEFAULT_SECTION: SidebarSectionId = 'chemistry';
 
@@ -1684,15 +1696,27 @@ export function DrugMonographSidebar({
     );
   }
 
+  /**
+   * Every box of the drug page, in order, laid out side by side in as many
+   * balanced columns as the page is wide (up to three), and stacked on a
+   * narrow screen. Boxes differ a lot in height (the overview has a handful
+   * of values, pharmacokinetics a dozen and the model structure), so each
+   * goes into the column with the most room rather than a fixed row, which
+   * would leave a short box's row mostly empty.
+   */
   function renderAllSections(ids: readonly SidebarSectionId[]) {
-    return ids.map((id) => {
-      const content = renderSingleSection(id);
-      return (
-        <Fragment key={id}>
-          {renderSection ? renderSection(id, content) : content}
-        </Fragment>
-      );
-    });
+    return (
+      <MasonryGrid
+        items={ids.map((id) => {
+          const content = renderSingleSection(id);
+          return {
+            key: id,
+            fullWidth: FULL_WIDTH_SECTIONS.has(id),
+            node: renderSection ? renderSection(id, content) : content,
+          };
+        })}
+      />
+    );
   }
 
   return (
